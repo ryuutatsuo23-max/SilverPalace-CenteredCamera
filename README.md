@@ -1,6 +1,8 @@
-# CenteredCamera for Silver Palace
+# Silver Palace Camera+
 
-Keep your character centered and your chosen zoom when you walk, sprint or stop. Press **Home** to set up separate views for **On foot**, **Mount** and **Combat**.
+Keep your character centered, zoom while riding or flying, and switch to first person on foot. Press **Home** for **On foot**, **Mount** and **Combat** settings.
+
+**Formerly CenteredCamera.** The installer, mod folder and preferences still use the CenteredCamera name. Existing installs and download links continue to work.
 
 **[Download V6.16.4 for Windows x64](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/releases/download/v6.16.4/CenteredCamera-V6.16.4-Install.zip)** · [Release notes](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/releases/tag/v6.16.4) · [Report a problem](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/issues/new?template=camera.md)
 
