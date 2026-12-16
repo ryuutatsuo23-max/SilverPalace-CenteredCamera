@@ -34,8 +34,19 @@ namespace RC::LuaMadeSimple {
 }
 namespace RC::Unreal {
     class FProperty;
+#ifdef CAMERA_VIEWPORT
+    class UClass;
+    class UObjectBase {
+    public:
+        __declspec(dllimport) UClass*& GetClassPrivate();
+    };
+    class UObject : public UObjectBase {
+    public:
+        __declspec(dllimport) FProperty* GetPropertyByNameInChain(const wchar_t*);
+#else
     class UObject {
     public:
+#endif
         __declspec(dllimport) std::wstring GetName() const;
 #ifdef CAMERA_FLIGHT
         __declspec(dllimport) std::wstring GetPathName(UObject*) const;
@@ -47,6 +58,9 @@ namespace RC::Unreal {
         __declspec(dllimport) int& GetPropertiesSize();
     };
     class UScriptStruct : public UStruct {};
+#ifdef CAMERA_VIEWPORT
+    class UClass : public UStruct {};
+#endif
     template<class T> class TObjectPtr { public: T* value; };
     class FField {
     public:
@@ -1853,6 +1867,9 @@ int checked(lua_State* state) noexcept {
 #endif
 }
 #ifndef CAMERA_TEST
+#ifdef CAMERA_VIEWPORT
+#include "viewport.h"
+#endif
 #ifdef CAMERA_FLIGHT
 extern "C" __declspec(dllexport) int centered_baseline(lua_State* state) {
     __try {return inspectDefaults(state);}

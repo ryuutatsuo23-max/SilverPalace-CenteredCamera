@@ -37,15 +37,23 @@ try {
     if($LASTEXITCODE){throw 'Menu test build failed'}
     & "$build\MenuTest.exe"
     if($LASTEXITCODE){throw 'Menu tests failed'}
-    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /LD /Fe:menu-v6141.dll ..\menu.cpp UE4SS.lib user32.lib gdi32.lib /link /Brepro /DYNAMICBASE /NXCOMPAT
+    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /LD /Fe:menu-v6151.dll ..\menu.cpp UE4SS.lib user32.lib gdi32.lib /link /Brepro /DYNAMICBASE /NXCOMPAT
     if($LASTEXITCODE){throw 'Menu build failed'}
     cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /DCAMERA_FIRST_PERSON /DCAMERA_CURVE_TYPES /DCAMERA_MOUNT /DCAMERA_FLIGHT /Fe:CameraPreviewTest.exe ..\test.cpp
-    if($LASTEXITCODE){throw 'Camera test build failed'}
+    if($LASTEXITCODE){throw 'Preview camera test build failed'}
     & "$build\CameraPreviewTest.exe"
-    if($LASTEXITCODE){throw 'Camera tests failed'}
-    # UE4SS 4.0 reflected camera map and weak object accessors for the camera mod.
+    if($LASTEXITCODE){throw 'Preview camera tests failed'}
+    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /Fe:FramingTest.exe ..\test_framing.cpp
+    if($LASTEXITCODE){throw 'Framing test build failed'}
+    & "$build\FramingTest.exe"
+    if($LASTEXITCODE){throw 'Framing tests failed'}
+    # UE4SS 4.0 reflected camera map and weak object accessors for the preview.
     @('LIBRARY UE4SS.dll','EXPORTS','?GetKeyProp@FMapProperty@Unreal@RC@@QEAAAEAPEAVFProperty@23@XZ',
         '?GetPathName@UObject@Unreal@RC@@QEBA?AV?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@PEAV123@@Z',
+        '?GetClassPrivate@UObjectBase@Unreal@RC@@QEAAAEAPEAVUClass@23@XZ',
+        '?GetPropertyByNameInChain@UObject@Unreal@RC@@QEAAPEAVFProperty@23@PEB_W@Z',
+        '?RegisterEngineTickPostCallback@Hook@Unreal@RC@@YAXV?$function@$$A6AXPEAVUEngine@Unreal@RC@@M@Z@std@@@Z',
+        '?RegisterGameViewportClientTickPostCallback@Hook@Unreal@RC@@YAXV?$function@$$A6AXPEAVUGameViewportClient@Unreal@RC@@M@Z@std@@@Z',
         '?GetInner@FArrayProperty@Unreal@RC@@QEAAAEAPEAVFProperty@23@XZ',
         '?InitializeValue@FProperty@Unreal@RC@@QEBAXPEAX@Z',
         '?CopyCompleteValue@FProperty@Unreal@RC@@QEBAXPEAXPEBX@Z',
@@ -60,9 +68,9 @@ try {
         Set-Content -LiteralPath "$build\CurveTypes.def" -Encoding ascii
     lib.exe /nologo /machine:x64 /def:CurveTypes.def /out:CurveTypes.lib
     if($LASTEXITCODE){throw 'Map property imports failed'}
-    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /DCAMERA_FIRST_PERSON /DCAMERA_CURVE_TYPES /DCAMERA_MOUNT /DCAMERA_FLIGHT /LD /Fe:centered-v614.dll ..\camera.cpp UE4SS.lib CurveTypes.lib /link /Brepro /DYNAMICBASE /NXCOMPAT
-    if($LASTEXITCODE){throw 'Camera build failed'}
-    Get-FileHash -LiteralPath "$build\menu-v6141.dll","$build\centered-v614.dll" | Format-List
+    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /DCAMERA_FIRST_PERSON /DCAMERA_CURVE_TYPES /DCAMERA_MOUNT /DCAMERA_FLIGHT /DCAMERA_VIEWPORT /LD /Fe:centered-v6157.dll ..\camera.cpp UE4SS.lib CurveTypes.lib /link /Brepro /DYNAMICBASE /NXCOMPAT
+    if($LASTEXITCODE){throw 'Preview camera build failed'}
+    Get-FileHash -LiteralPath "$build\menu-v6151.dll","$build\centered-v6157.dll" | Format-List
 } finally { Pop-Location }
 
 # Use deterministic Roslyn output targeting .NET Framework. No SDK needed to run setup.

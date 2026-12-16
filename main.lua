@@ -17,7 +17,7 @@ if size(dir.."\\..\\..\\..\\SilverPalaceClient-Win64-Shipping.exe")~=222477112 o
     log("disabled: check client or UE4SS version")
     return
 end
-local library=dir.."\\centered-v614.dll"
+local library=dir.."\\centered-v6157.dll"
 local inspect=package.loadlib(library,"centered_baseline")
 local mode=inspect and inspect()
 if mode~="normal" and mode~="baseline" then
@@ -90,7 +90,8 @@ end
 -- Startup always uses a third-person distance. The extra stop is session-only.
 local target,initial,sensitivity,enabled,active,maximum=800,800,2,1,1,800
 local allowFirst=0
-local panel,panelError=package.loadlib(dir.."\\menu-v6141.dll","centered_menu")
+local closeUp={on=0,status=0,after=0}
+local panel,panelError=package.loadlib(dir.."\\menu-v6151.dll","centered_menu")
 local selected,open,homeKey,arrows,mouse=1,false,nil,nil,false
 -- Resolve the eight named vehicle camera states once. Fly IDs are not
 -- guessed from speed, a camera distance, or the order of the enum.
@@ -159,7 +160,7 @@ local function message(op)
     if not panel then return nil end
     local ok,s=pcall(panel,op,selected,maximum,initial,sensitivity,enabled,active,allowFirst,shoulder,
         tab,battle.state>0 and 2 or riding and 1 or 0,ride.maximum,ride.zoom,ride.step,ride.shoulder,ride.first,ride.lift,
-        battle.maximum,battle.start,battle.step,battle.enabled,battle.state,battle.zoom)
+        battle.maximum,battle.start,battle.step,battle.enabled,battle.state,battle.zoom,closeUp.on,closeUp.status)
     if not ok or not s then
         once("menu unavailable, keeping camera settings")
         return nil
@@ -168,6 +169,7 @@ local function message(op)
 end
 if panel then
     local data=message(0)
+    closeUp.on=message(10)=="1" and 1 or 0
     local z,w,e,m,f,h=tostring(data):match("^(%d+) ([123]) ([01]) (%d+) ([012]) ([01])$")
     if z and tonumber(z)>=40 and tonumber(z)<=tonumber(m) and tonumber(m)<=800 then
         initial,sensitivity,enabled,maximum=tonumber(z),tonumber(w),tonumber(e),tonumber(m)
@@ -805,8 +807,9 @@ local function battleState(state,reason)
     log(("combat %s selected=%d requested=%d"):format(reason,battle.zoom,battleTarget()))
 end
 local function endBattle()
+    battle.recovery=nil
     battle.pending,battle.checkAt,battle.stable,battle.route=nil,nil,nil,nil
-    battle.swap,battle.outside,battle.shoulderSince=nil,nil,nil
+    battle.swap,battle.outside,battle.shoulderUsed,battle.aim=nil,nil,nil,nil
     if battle.state>0 then battle.lastEnd=os.clock() end
     battleState(0,"end")
 end
@@ -818,19 +821,32 @@ end
 -- Do not keep references to a departed character or accept wheel input
 -- until either a settled combat view or a real exploration view returns.
 local function swapBattle(now)
+    battle.aim,battle.shoulderUsed,battle.recovery=nil,nil,nil
     if battle.state==0 and not battle.pending then return end
     battle.route,battle.pending,battle.checkAt=nil,nil,nil
-    battle.swap,battle.outside,battle.shoulderSince=now,nil,nil
+    battle.swap,battle.outside=now,nil
     battleState(2,"character switch")
     log(("combat switch holding selected=%d exploration=%d"):format(battle.zoom,target))
 end
--- Only correct the two inputs to the spring calculation. Collision,
+-- Flight only. Only correct the two inputs to the spring calculation. Collision,
 -- view rotation, vertical framing and FOV remain under game control.
 local function alignBone(bone,distance,side)
     local offset=bone.SocketOffset
     if math.abs(offset.Y-side)>0.01 then offset.Y=side end
     if math.abs(bone.SpringArmLength-distance)>0.01 then bone.SpringArmLength=distance end
     return math.abs(bone.SpringArmLength-distance)<0.02 and math.abs(bone.SocketOffset.Y-side)<0.02
+end
+-- The 16:57:08 return stayed at Y=70, Z=-30 for several seconds
+-- before blending along Y+Z=40. A blend alone cannot start recovery.
+local function returningShoulder(length,y,z,prior)
+    if math.abs(y+z-40)>1.5 then return false end
+    -- A validated shot can shorten as the game blends the arm. Keep its
+    -- progress through that motion, but never start twice on one switch.
+    if prior and prior.shoulder then
+        return length>=340 and length<=560 and y>=0 and y<=71.5
+    end
+    return not battle.shoulderUsed and length>=400 and length<=530 and
+        math.abs(y-70)<=1.5 and math.abs(z+30)<=1.5
 end
 local function battleView(pawn)
     local manager=pc.PlayerCameraManager
@@ -841,24 +857,19 @@ local function battleView(pawn)
     local y,z=bone.SocketOffset.Y,bone.SocketOffset.Z
     if not finite(fov) or not finite(armLength) or not finite(y) or not finite(z) then return end
     local geometry=math.abs(y)<=3 and z>=34 and z<=46
-    if not geometry and battle.state==0 then return end
+    -- Both player-confirmed aim holds used 200 / +75 / -10. This shot
+    -- belongs to the game even if it starts before combat or after a swap.
+    local aim=math.abs(armLength-200)<=3 and math.abs(y-75)<=3 and math.abs(z+10)<=2
+    if not geometry and not aim and battle.state==0 then return end
     local route=viewInfo()
     if not route or classLabel(manager)~="SPPlayerCameraManager" then return end
     local proxyView=route.mode=="proxy" and classLabel(pc:GetViewTarget())=="SPCameraManagerProxyActor"
     if not proxyView and route.mode~="pawn" then return end
+    if aim then return "aim" end
     if not geometry then
-        -- The second character held a 200/75 shoulder view between the
-        -- handoff and Ultimate. Do not treat every shoulder shot as combat.
-        if battle.swap and proxyView and math.abs(fov-80)<1 and math.abs(z+10)<1 and
-           finite(bone.SocketOffset.X) and math.abs(bone.SocketOffset.X)<1 and
-           ((math.abs(armLength-200)<2 and math.abs(y-75)<2) or
-            (battle.shoulderSince and math.abs(armLength-battle.zoom)<2 and math.abs(y)<2)) then
-            local p,c=pawn:K2_GetActorLocation(),manager:GetCameraLocation()
-            local range=math.sqrt((p.X-c.X)^2+(p.Y-c.Y)^2+(p.Z-c.Z)^2)
-            if finite(range) and range>=armLength*0.8 and range<=armLength*1.25 then
-                return "switch",armLength,range,route
-            end
-            return
+        if battle.swap and battle.enabled==1 and proxyView and math.abs(fov-80)<=0.5 and
+           finite(bone.SocketOffset.X) and math.abs(bone.SocketOffset.X)<1 and returningShoulder(armLength,y,z,battle.recovery) then
+            return "returning",armLength,nil,route
         end
         -- An Ultimate can switch view actors, cross Z=0 and pass through
         -- 80 degrees several times. Release the wheel only on a recognizable
@@ -882,20 +893,28 @@ end
 local function watchBattle(now,pawn,scroll)
     if profile~="foot" or riding then return end
     if pc.bCinematicMode==true then
-        battle.outside,battle.shoulderSince=nil,nil
+        battle.outside,battle.route,battle.recovery=nil,nil,nil
         suspendBattle();return
     end
-    if not scroll and not battle.shoulderSince and battle.checkAt and now<battle.checkAt then return end
-    battle.checkAt=now+0.1
+    if not scroll and battle.checkAt and now<battle.checkAt then return end
+    battle.checkAt=now+(battle.swap and 0.05 or 0.1)
     local ok,mode,length,range,route=pcall(battleView,pawn)
     if mode~="outside" then battle.outside=nil end
-    if mode~="switch" then battle.shoulderSince=nil end
+    if mode=="aim" then
+        if not battle.aim then log("combat aim held, leaving camera to game") end
+        battle.aim,battle.route,battle.recovery,battle.swap=true,nil,nil,nil
+        suspendBattle();return
+    elseif battle.aim then
+        battle.aim=nil
+        log("combat aim ended")
+    end
     if battle.swap and now-battle.swap>15 and not battle.pending then
         log("combat switch timed out")
         endBattle();return
     end
-    if not ok or not mode then suspendBattle();return end
+    if not ok or not mode then battle.route=nil;suspendBattle();return end
     if mode=="outside" then
+        battle.route=nil
         if battle.swap then
             suspendBattle()
             battle.outside=battle.outside or now
@@ -904,21 +923,11 @@ local function watchBattle(now,pawn,scroll)
         endBattle();return
     end
     if battle.route and (route.manager~=battle.route.manager or route.id~=battle.route.id) then
-        battle.shoulderSince=nil
+        battle.recovery=nil
         suspendBattle()
     end
     battle.route=route
-    if mode=="switch" then
-        suspendBattle()
-        battle.shoulderSince=battle.shoulderSince or now
-        if battle.enabled==1 and now-battle.shoulderSince>=0.5 then
-            local wrote,verified=pcall(function()
-                return alignBone(system.CoreModule.OriginCameraBoneInfo,battle.zoom,0)
-            end)
-            once("combat switch shoulder correction readback="..tostring(wrote and verified))
-        end
-        return
-    end
+    if mode=="returning" then suspendBattle();return end
     if battle.state==0 or battle.state==2 then
         if not battle.pending or now-battle.lastMatch>0.65 then battle.pending=now end
         battle.lastMatch=now
@@ -1117,7 +1126,7 @@ end
 -- Match the visual order. Row 4 is the original on-foot switch. The
 -- other profiles need their own header ID because row 4 is a setting.
 local menuOrder={
-    [0]={4,1,2,3,5,6,7,12},
+    [0]={4,1,2,3,5,6,13,7,12},
     [1]={11,1,2,3,4,5,6,7,12},
     [2]={11,1,2,3,4,5,12}
 }
@@ -1161,7 +1170,7 @@ local function menuInput(now)
     if row then
         local id=tonumber(row)
         if id==11 and tab==0 then id=4 end
-        if id~=11 and id~=12 and (id<1 or id>(tab==2 and 5 or 7)) then return end
+        if id~=11 and id~=12 and not (id==13 and tab==0) and (id<1 or id>(tab==2 and 5 or 7)) then return end
         -- A single click can go directly from the first to the third choice.
         if math.abs(tonumber(action))==2 and id~=3 and not (tab==0 and id==5 or tab==1 and id==6) then return end
         selected=id
@@ -1191,7 +1200,7 @@ local function menuInput(now)
     if tab==2 then combatInput(direction);return end
     if tab==1 then mountInput(now,direction);return end
     local oldTarget,oldStart,oldStep,oldEnable,oldMax=target,initial,sensitivity,enabled,maximum
-    local oldFirst,oldShoulder=allowFirst,shoulder
+    local oldFirst,oldShoulder,oldVisible=allowFirst,shoulder,closeUp.on
     local reset=selected==7 and direction>0
     if selected==1 then
         maximum=step(maximum,direction,2)
@@ -1213,7 +1222,12 @@ local function menuInput(now)
             if not riding then leaveFirst(now,"option off") end
         end
     elseif selected==6 then shoulder=direction>0 and 1 or 0
+    elseif selected==13 then
+        if direction<0 or closeUp.status<=1 then closeUp.on=direction>0 and 1 or 0 end
+        closeUp.after=0
+        log(("close-up preference=%d status=%d"):format(closeUp.on,closeUp.status))
     elseif reset then
+        closeUp.on,closeUp.after=0,0
         first.resume=nil
         if riding then footZoom=800 else leaveFirst(now,"reset");target=800 end
         initial,sensitivity,enabled,maximum,allowFirst,shoulder=800,2,1,800,0,0
@@ -1224,13 +1238,13 @@ local function menuInput(now)
         log(("menu target=%d lateral=%d"):format(target,lateral(target)))
     end
     local save=maximum~=oldMax or initial~=oldStart or sensitivity~=oldStep or enabled~=oldEnable or
-        allowFirst~=oldFirst or oldShoulder~=shoulder or reset
+        allowFirst~=oldFirst or oldShoulder~=shoulder or closeUp.on~=oldVisible or reset
     if redraw(save,reset) and save then
         log(("preferences startup=%d sensitivity=%d nextLaunch=%d maximum=%d firstPerson=%d shoulder=%d"):format(initial,sensitivity,enabled,maximum,allowFirst,shoulder))
     end
 end
 local function wheel(now,n)
-    if n==0 or blocked() then return end
+    if n==0 or battle.aim or blocked() then return end
     if battle.state>0 or battle.pending then battleWheel(now,n);return end
     if riding then flight.resume=nil else first.resume=nil end
     local near=riding and 200 or 40
@@ -1742,9 +1756,346 @@ local function boostTarget(core,bone,length,fov,now)
     goal.SpringArmLength=target
     log(("flight boost request field=%s held=%.1f selected=%d"):format(flight.field,length,target))
 end
+-- V6.15: one-frame camera requests. Only arm this path after the existing
+-- profile/owner checks. Reloading is disabled by the preview installer.
+local late={next=0}
+if not baseline then
+    local bridge=package.loadlib(library,"centered_viewport")
+    if bridge then
+        local ok,state=pcall(bridge)
+        if ok and state=="ready" then late.bridge=bridge end
+    end
+end
+-- Only the normal, local third-person camera may ask for the two
+-- distances. Visibility is restored by the native engine-post callback.
+-- The optional ASI, cinematic fades and first-person meshes are independent.
+local function closeUpFrame(now)
+    if not late.bridge or not ready or stopped or active~=1 or profile~="foot" or riding or
+       first.owner or first.pending or battle.aim or battle.pending or battle.state~=0 or
+       not valid(pc) or pc.bCinematicMode==true or not valid(pc.Pawn) or pc.Pawn:GetAddress()~=pawnId then return end
+    local enable=closeUp.on==1 and target>=40 and target<=400
+    if now<closeUp.after and (not enable or closeUp.status~=1) then return end
+    closeUp.after=now+2
+    local manager=pc.PlayerCameraManager
+    if not valid(manager) or not pc:IsLocalController() or not pc.Pawn:IsLocallyControlled() then return end
+    local view=pc:GetViewTarget()
+    if not valid(view) then return end
+    local m,v=manager:GetAddress(),view:GetAddress()
+    if closeUp.manager~=m or closeUp.view~=v or closeUp.pawn~=pawnId then
+        if classLabel(manager)~="SPPlayerCameraManager" or
+           (v~=pawnId and classLabel(view)~="SPCameraManagerProxyActor") then return end
+        closeUp.manager,closeUp.view,closeUp.pawn=m,v,pawnId
+    end
+    local result=late.bridge(m,enable and 1 or 0)
+    local status=(result=="ready" or result=="applied" or result=="already clear") and 1 or
+                 result=="external" and 3 or result=="conflict" and 4 or 2
+    if result~=closeUp.result then
+        if result~="ready" or closeUp.on==1 then log("close-up "..tostring(result)) end
+        closeUp.result=result
+    end
+    if closeUp.status~=status then
+        closeUp.status=status
+        if open then redraw(false) end
+    end
+end
+-- The native pass checks both endpoints against this tick's swept volume.
+-- 1/2 = 60/120 units. For an exit, 3/4 cover the full transition instead.
+-- For flight, 3 is a 36-unit sweep. Every radius reserves 12 units.
+local function sweepCamera(pawn,manager,extra,exit,p)
+    if not valid(late.trace) then
+        late.trace=StaticFindObject("/Script/Engine.Default__KismetSystemLibrary")
+    end
+    if not valid(late.trace) then return nil end
+    local eye=manager:GetCameraLocation()
+    local rot=manager:GetCameraRotation()
+    if not finite(rot.Pitch) or not finite(rot.Yaw) or
+       not finite(eye.X) or not finite(eye.Y) or not finite(eye.Z) then return nil end
+    local a,b=math.rad(rot.Pitch),math.rad(rot.Yaw)
+    local ca,sa,cb,sb=math.cos(a),math.sin(a),math.cos(b),math.sin(b)
+    local function point(distance,rise)
+        local horizontal=distance*ca+rise*sa
+        return {X=eye.X-horizontal*cb,Y=eye.Y-horizontal*sb,Z=eye.Z-distance*sa+rise*ca}
+    end
+    -- TraceTypeQuery2, no debug drawing, local pawn as self. A missing
+    -- trace or unknown result never grants permission to extend the arm.
+    local color={R=0,G=0,B=0,A=0}
+    local function trace(start,dest,radius)
+        local hit=late.trace:SphereTraceSingle(pawn,start,dest,radius,1,false,{},0,{},true,color,color,0)
+        if type(hit)~="boolean" then error("unknown camera sweep result") end
+        return not hit
+    end
+    if exit then
+        if not exit.depth then
+            local back=(p.X-eye.X)*cb+(p.Y-eye.Y)*sb
+            exit.depth=back*ca+(p.Z-eye.Z)*sa
+            exit.height=(p.Z-eye.Z)*ca-back*sa
+        end
+        -- Check the entire expected path even on the first frame, when
+        -- the pre-tick arm can still be 183 but the next view is at 320.
+        local anchor=point(exit.anchor-exit.held,exit.lift)
+        local finish=point(exit.target-exit.held,exit.lift-exit.drop)
+        if math.abs(exit.from-exit.target)>=280 and trace(finish,anchor,120) then return 4 end
+        if trace(finish,anchor,60) then return 3 end
+        return trace(eye,anchor,60) and 1 or 0
+    end
+    local dest=point(extra,0)
+    if extra>=280 and trace(eye,dest,120) then return 2,extra end
+    if trace(eye,dest,60) then return 1,extra end
+    -- A lamp beside the camera can block the large sphere without
+    -- blocking the view. If the center is blocked too, find a clear prefix.
+    if trace(eye,dest,36) then return 3,extra end
+    local lo,hi=0,extra
+    for _=1,3 do
+        local mid=(lo+hi)/2
+        if trace(eye,point(mid,0),60) then lo=mid else hi=mid end
+    end
+    return lo>=2 and 1 or 0,lo
+end
+-- Rotate only during the pause after a party switch. A clean moving
+-- follow shot has both lateral camera lag and pawn motion. A stationary
+-- shoulder return must persist longer than the brief gaps between cuts.
+-- Do not restore combat presets or accept wheel input on this path.
+local function switchRecovery(now,prev,pawn,manager,p,route,bone)
+    local s,len=bone.SocketOffset,bone.SpringArmLength
+    if not finite(len) or not finite(s.X) or not finite(s.Y) or not finite(s.Z) or math.abs(s.X)>1 then return end
+    if prev and not prev.shoulder and math.abs(prev.length-len)>45 then prev=nil end
+    local normal=math.abs(s.Y)<=1 and math.abs(s.Z-40)<=1 and
+        (math.abs(len-420)<=6 or math.abs(len-battle.zoom)<=5)
+    local shoulderShot=math.abs(s.Y-70)<=1.5 and math.abs(s.Z+30)<=1.5
+    if not normal and not returningShoulder(len,s.Y,s.Z,prev) then return end
+    if shoulderShot and prev and not prev.shoulder then prev=nil end
+    local eye=manager:GetCameraLocation()
+    local range=math.sqrt((p.X-eye.X)^2+(p.Y-eye.Y)^2+(p.Z-eye.Z)^2)
+    if not finite(range) or range<len*0.9 or range>len*1.12 then return end
+    if not (prev and (prev.shoulder or prev.started)) and not shoulderShot then
+        local lag=bone.RelLocationLagOffset
+        local v=pawn:GetVelocity()
+        if not lag or not finite(lag.Y) or math.abs(lag.Y)<3 or math.abs(lag.Y)>35 or
+           not finite(v.X) or not finite(v.Y) or v.X*v.X+v.Y*v.Y<60*60 then return end
+    end
+    local r=prev or {id=route.id,manager=route.manager,pawn=pawnId,since=now,shoulder=shoulderShot}
+    r.last,r.length=now,len
+    local start=r.since+(r.shoulder and 0.5 or 0.14)
+    if now>start and not r.started then
+        r.started=start
+        if r.shoulder then battle.shoulderUsed=true end
+        log(("combat switch centering %s arm=%.1f selected=%d"):format(r.shoulder and "shoulder" or "moving",len,battle.zoom))
+    end
+    return r
+end
+-- Start only from a freshly centered combat view on this exact character.
+-- The 17:47 exits lowered Z from 40 to -15/-20. One moved the arm from
+-- 180 to 320, the other kept 800 and widened the lens from 80 to 90.
+-- Follow the game's transition without changing either profile or carrying
+-- world positions across frames. Never wind back an already completed cut.
+local function exitView(now,e)
+    if not e then return end
+    if e.pawn~=pawnId or now<e.last or now-e.last>0.1 then return nil,"owner or timing changed" end
+    if riding or profile~="foot" or first.resume or battle.swap or battle.aim or battle.pending or
+       battle.enabled~=1 or battle.zoom~=e.from or target~=e.target or lateral(target)~=0 then
+        return nil,"profile or action changed"
+    end
+    local bone=system.CoreModule.OriginCameraBoneInfo
+    local s,len=bone.SocketOffset,bone.SpringArmLength
+    local manager=pc.PlayerCameraManager
+    if not valid(manager) or not finite(len) or not finite(s.X) or math.abs(s.X)>1 or
+       not finite(s.Y) or math.abs(s.Y)>2 or not finite(s.Z) or s.Z< -55 or s.Z>41 then
+        return nil,"camera offset changed"
+    end
+    if not e.started and math.abs(s.Z-e.restZ)<0.05 and math.abs(len-e.from)<2 then return end
+    local lens=manager:GetFOVAngle()
+    if not finite(lens) or lens<79.5 or lens>90.5 then return nil,"lens changed" end
+    local gap=target-e.from
+    local rise=math.max(0,e.restZ-s.Z)
+    local progress=gap==0 and (lens-80)/10 or (len-e.from)/gap
+    -- Bound progress, not the sampled arm used by the collision sweep.
+    -- A small overshoot during an established pullback can settle back
+    -- onto the target without looking like a second change of direction.
+    if e.started and gap>0 and progress>1 and len<=target+32 and rise>=15 and
+       lens>=e.lens-0.5 and math.abs(s.Y)<=1 then
+        if not e.overrun then
+            log(("combat exit settling arm=%.1f target=%d z=%.1f fov=%.1f"):format(len,target,s.Z,lens))
+            e.overrun=true
+        end
+        progress=1
+    elseif progress< -0.05 or progress>1.05 or (gap==0 and math.abs(len-target)>5) then
+        if e.started then
+            return nil,("outside zoom range arm=%.1f target=%d z=%.1f fov=%.1f"):format(len,target,s.Z,lens)
+        end
+        return
+    end
+    if not e.started then
+        -- Require two independent signals. A combat action can change the
+        -- socket OR the lens without actually returning to exploration.
+        if rise<1 or progress<0.015 or (e.restZ<39 and lens<80.05) then
+            -- Keep the recent reference through tiny steps at high FPS.
+            -- Do not refresh its timestamp until combat is stable again.
+            if rise<7 and progress<0.12 and s.Z<=e.restZ+1 and lens<=81 then late.exit=e end
+            return
+        end
+        if rise>30 or progress>0.55 then
+            log(("combat exit already advanced arm=%.1f z=%.1f fov=%.1f"):format(len,s.Z,lens))
+            return
+        end
+        -- The first fraction of the game's motion is already on screen.
+        -- Ease only the remaining distance, height and lens change.
+        e.started,e.anchor,e.baseRise,e.lens=now,len,rise,lens
+        -- The exploration socket settles at -20. A short pullback can
+        -- still be moving at 0.405s, so allow it to settle before release.
+        e.drop=s.Z+20
+        e.duration=gap>0 and 0.50 or 0.42
+    elseif rise+1<e.rise or progress+0.03<e.progress then return nil,"motion reversed" end
+    local t=math.min(1,(now-e.started)/e.duration)
+    if t>=1 then return nil,"complete" end
+    e.weight=(1-t)*(1-t)*(1+2*t)
+    if e.weight<0.0000005 then return nil,"complete" end
+    e.last,e.held,e.rise,e.progress=now,len,rise,progress
+    e.lift=math.max(0,rise-e.baseRise)
+    return e
+end
+local function submitView(now)
+    local prev=battle.recovery
+    local exit,trail=late.exit,late.trail
+    battle.recovery,late.exit,late.trail=nil,nil,nil
+    if not late.bridge or not ready or stopped or active~=1 or first.owner or first.pending or
+       not valid(pc) or not valid(system) or not valid(proxy) or blocked() then return end
+    local mode,route,held,zoom
+    local leaving,reason=exitView(now,exit)
+    if exit and exit.started and not leaving then
+        log(("combat exit %s after %.3fs"):format(reason or "released to game",now-exit.started))
+    end
+    if leaving then
+        mode,route,held,zoom=4,leaving.route,leaving.held,target
+    elseif flight.confirmed and flight.active and riding and profile=="mount" and
+       flight.owner==pawnId and late.arm and math.abs(late.arm-target)>=2 then
+        mode,route,held,zoom=1,flight.route,late.arm,target
+    elseif battle.swap and battle.state==2 and battle.enabled==1 and profile=="foot" and not riding and battle.route then
+        mode,route,zoom=3,battle.route,battle.zoom
+    elseif battleTarget()>0 and battle.route and not battle.pending and not battle.swap and not battle.compressed then
+        local bone=system.CoreModule.OriginCameraBoneInfo
+        local socket=bone.SocketOffset
+        if not finite(socket.Y) or not finite(socket.Z) or math.abs(socket.Y)>3 or socket.Z<34 or socket.Z>46 or
+           not finite(bone.SpringArmLength) then return end
+        mode,route,held,zoom=2,battle.route,bone.SpringArmLength,battle.zoom
+    else return end
+    if not route or route.mode~="proxy" then return end
+    local pawn,view,manager=pc.Pawn,pc:GetViewTarget(),pc.PlayerCameraManager
+    if not valid(pawn) or pawn:GetAddress()~=pawnId or not pc:IsLocalController() or not pawn:IsLocallyControlled() or
+       not valid(view) or view:GetAddress()~=route.id or not valid(manager) or manager:GetAddress()~=route.manager then return end
+    local fov=manager:GetFOVAngle()
+    if not finite(fov) or (mode==1 and (fov<=95 or fov>116)) or
+       ((mode==2 or mode==3) and math.abs(fov-80)>(mode==3 and 0.5 or 1)) then return end
+    local p=pawn:K2_GetActorLocation()
+    if not finite(p.X) or not finite(p.Y) or not finite(p.Z) then return end
+    local clearance,weight,extension=1,1,0
+    if mode==2 or mode==3 then
+        -- Share just the easing clock across the switch -> combat boundary.
+        -- The native pass always computes yaw from this frame's stock view.
+        if prev and (prev.id~=route.id or prev.manager~=route.manager or prev.pawn~=pawnId or
+           now<prev.last or now-prev.last>0.1) then prev=nil end
+        local r
+        if mode==3 then
+            local bone=system.CoreModule.OriginCameraBoneInfo
+            r=switchRecovery(now,prev,pawn,manager,p,route,bone)
+            held=bone.SpringArmLength
+        elseif math.abs(held-zoom)>5 then
+            -- The selected arm may arrive one tick after the preset change.
+            -- Do not issue a request or extend the previous clock's lifetime.
+            if prev and prev.started then battle.recovery=prev end
+            return
+        else
+            r=prev or {id=route.id,manager=route.manager,pawn=pawnId}
+            r.last,r.length,r.started=now,held,r.started or now
+            r.shoulder=nil
+        end
+        battle.recovery=r
+        if not r or not r.started then return end
+        local t=math.min(1,(now-r.started)/0.2)
+        weight=t*t*(3-2*t)
+        if weight<0.005 then return end
+        if mode==2 and weight>=0.95 and target>=180 and lateral(target)==0 and not first.resume then
+            local s=system.CoreModule.OriginCameraBoneInfo.SocketOffset
+            -- After aim at 18:55:11 the centered 180 view held at 179.2 /
+            -- Z 36.2. Only accept this lower baseline after zoom confirmation.
+            -- Measure departure from the settled height, never from aim.
+            local lower=battle.state==4 and target>zoom and s.Z>=34 and s.Z<39 and
+                math.abs(fov-80)<=0.05 and math.abs(held-zoom)<=1
+            if finite(s.X) and math.abs(s.X)<=1 and math.abs(s.Y)<=1 and (math.abs(s.Z-40)<=1 or lower) and
+               math.abs(fov-80)<=0.5 and math.abs(held-zoom)<=2 then
+                local e=exit and not exit.started and exit or {}
+                e.pawn,e.route,e.last,e.from,e.target,e.started=pawnId,route,now,zoom,target,nil
+                e.restZ=lower and s.Z or 40
+                late.exit=e
+            end
+        end
+    end
+    if leaving then
+        weight=leaving.weight
+        local ok,result=pcall(sweepCamera,pawn,manager,0,leaving,p)
+        if not ok or not result or result==0 then
+            log("combat exit blocked or sweep unavailable")
+            return
+        end
+        clearance=result
+        if leaving.started==now then
+            log(("combat exit easing from=%d to=%d arm=%.1f z=%.1f fov=%.1f restZ=%.1f duration=%.2f"):format(
+                leaving.from,target,held,leaving.restZ-leaving.rise,fov,leaving.restZ,leaving.duration))
+        end
+        late.exit=leaving
+    elseif mode==1 and zoom>held then
+        -- Restore only the distance lost to an obstacle. Steering, a new
+        -- wheel choice or a new rider never inherits an old world position.
+        local extra=zoom-held
+        if trail and trail.owner==pawnId and trail.view==route.id and trail.manager==route.manager and
+           trail.zoom==zoom and now>trail.last and now-trail.last<=0.1 then
+            extra=math.min(extra,math.max(0,trail.cap-held)+3000*(now-trail.last))
+        end
+        local ok,result,checked=true,0,0
+        if extra>=2 then ok,result,checked=pcall(sweepCamera,pawn,manager,extra) end
+        if not ok or result==nil then once("viewport sweep unavailable, retaining flight camera on extension") end
+        clearance=ok and result or 0
+        extension=clearance>0 and checked or 0
+        if held+extension<zoom-0.01 then
+            late.trail={owner=pawnId,view=route.id,manager=route.manager,zoom=zoom,last=now,cap=held+extension}
+        end
+    end
+    local function units(n) return math.floor(n*100+0.5) end
+    -- One percent of 180 -> 320 was 1.4 units. Preserve sub-frame
+    -- progress for exits only. Other requests still use hundredths.
+    local encoded=leaving and math.floor(weight*1000000+0.5) or units(weight)
+    local function send(...)
+        return late.bridge(mode,pc:GetAddress(),route.manager,pawnId,route.id,units(p.X),units(p.Y),
+            units(p.Z),units(held),units(zoom),clearance,encoded,...)
+    end
+    local report
+    if leaving then
+        report=send(units(leaving.anchor),units(leaving.lift),units(leaving.lens),units(leaving.depth),
+            units(leaving.height),units(leaving.drop))
+    elseif mode==1 then report=send(units(extension))
+    else report=send() end
+    if not report or report=="disabled" then
+        late.bridge,late.exit=nil,nil
+        once("viewport disabled, retaining profile zoom")
+        return
+    end
+    -- A report describes the previous submission. The normal view log
+    -- remains an independent sample of the unadjusted game camera.
+    local fresh=late.last and now-late.last<0.2 and late.mode==mode and late.owner==pawnId
+    late.last,late.mode,late.owner=now,mode,pawnId
+    if not fresh and report:find(" arm=",1,true) then late.next=0;return end
+    local result=report:match("^(.-) arm=") or report
+    if fresh and mode==4 and result:match("^exit ") and result~="exit adjusted" then
+        late.exit=nil
+    end
+    if now>=late.next or (late.result~=result and now>=late.next-1.1) or
+       (fresh and mode==4 and result~=late.result) then
+        log("viewport "..report)
+        late.next,late.result=now+(mode==4 and 0.06 or 1.5),result
+    end
+end
 -- Sprint can snapshot the distance at takeoff even after all nine flight
 -- presets change. Reconcile only the local airborne camera's current input.
--- Never write to the rendered view or drive the wheel from a measured range.
+-- Track the raw arm before aligning it. Never drive the wheel from a measured range.
 local function alignFlight(pawn,now)
     local route=flight.route
     if not route or not riding or not flight.active or profile~="mount" or
@@ -1769,6 +2120,12 @@ local function alignFlight(pawn,now)
     if mode~="fast" then flight.lastPreset=nil end
     flight.boosting=mode=="fast" and flight.confirmed
     local oldY=socket.Y
+    -- On entry and braking, Z moves from 45 to 20 as FOV goes from 95 to
+    -- 115. A 114 degree cutoff left up to 571 units of correction behind.
+    -- Require the pair, excluding ordinary flight, takeoff and landing.
+    local expectedZ=45-1.25*(fov-95)
+    if flight.confirmed and fov>95 and math.abs(socket.Z-expectedZ)<=1.5 and
+       length>=199 and length<=801 then late.arm=length end
     if mode=="fast" then
         local ok=pcall(boostTarget,system.CoreModule,bone,length,fov,now)
         if not ok then
@@ -1975,6 +2332,7 @@ local function frame()
     local now=os.clock()
     flight.confirmed=false
     flight.boosting=false
+    late.arm=nil
     guardFirst(now)
     if panel then
         if valid(pc) and valid(pc.Pawn) then
@@ -2002,11 +2360,12 @@ local function frame()
             ready=false;nextScan=0
         else
             local delta=input()
+            if delta~=0 then late.exit=nil end
             watchBattle(now,pawn,delta~=0)
             wheel(now,delta)
-            if battle.state==0 and not battle.pending then retryFoot(now) end
-            if first.pending then tryCloseView(now) end
-            if battle.state==0 and not battle.pending and arm and not blocked() then
+            if battle.state==0 and not battle.pending and not battle.aim then retryFoot(now) end
+            if first.pending and not battle.aim then tryCloseView(now) end
+            if battle.state==0 and not battle.pending and not battle.aim and arm and not blocked() then
                 local ok=pcall(adjustBoom,pc,pawn,arm,camera,target)
                 if not ok then arm=nil;once("boom unavailable, using exploration configs") end
             end
@@ -2035,9 +2394,44 @@ local function frame()
         flight.scoped=flight.confirmed
         nextScan=0
     end
-    if now>=nextScan then scan(now) end
+    -- In the 18:38:33 exit, restoring the battle keyframes while they
+    -- still contributed to the shot preceded the jump by one tick.
+    -- Defer that scan only while a validated exit is still running.
+    -- Keep watchBattle, input and all viewport checks running every tick.
+    local due=now>=nextScan
+    -- The pause can coincide with the very first exit step. Validate
+    -- this frame before scanning. A failed check releases on this tick.
+    local hold=due and late.bridge and late.exit and
+        (battle.state==2 or battle.state==0) and ready and active==1 and not stopped and
+        (not late.exit.started or now-late.exit.started<late.exit.duration)
+    if due and not hold then scan(now) end
     if (first.owner or first.pending) and (stopped or not ready) then leaveFirst(now,"camera unavailable") end
     if stopped then closePanel() end
+    if late.bridge and closeUp.status~=4 and (now>=closeUp.after or closeUp.on==1) then
+        local ok=pcall(closeUpFrame,now)
+        if not ok then
+            closeUp.status=4
+            once("close-up control unavailable this session")
+            if open then redraw(false) end
+        end
+    end
+    if late.bridge and (late.arm or battle.state>0 or late.exit) then
+        local ok,err=pcall(submitView,now)
+        if not ok then
+            late.bridge,late.exit=nil,nil
+            once("viewport submission unavailable: "..tostring(err))
+        end
+    end
+    if hold then
+        if not late.exit or not late.exit.started then
+            -- Includes aim, a new actor, an animation, an obstruction or
+            -- a rejected native pose. Release on this tick, not next scan.
+            scan(now)
+        elseif not late.exit.deferred then
+            late.exit.deferred=true
+            log("combat exit deferring preset restore")
+        end
+    end
 end
 local failures=0
 local function tick()
@@ -2054,5 +2448,8 @@ local function tick()
     if failures>=5 then stopped=true;closePanel();log("disabled after repeated errors") end
 end
 local ok,handle=pcall(LoopInGameThreadAfterFrames,1,tick)
-if ok then log(("started v6.14.1 preview, wheel range 40..%d, target=%d active=%d sensitivity=%d firstPerson=%d shoulder=%d"):format(maximum,target,active,sensitivity,allowFirst,shoulder))
+if ok then log(("started v6.15.7 preview, wheel range 40..%d, target=%d active=%d sensitivity=%d firstPerson=%d shoulder=%d"):format(maximum,target,active,sensitivity,allowFirst,shoulder))
+    if not baseline then
+        log(late.bridge and "viewport registered, waiting for a camera sample" or "viewport unavailable, using presets")
+    end
 else log("disabled: "..tostring(handle)) end

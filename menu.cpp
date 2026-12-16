@@ -20,6 +20,7 @@ struct Values {
     int row, maximum, start, step, enabled, active, first, shoulder;
     int tab=0, riding=0, mountMax=800, mountZoom=480, mountStep=2, mountShoulder=0, mountFirst=0, lift=3;
     int battleMax=800,battleStart=420,battleStep=2,battleOn=1,battleState=0,battleZoom=420;
+    int keepVisible=0,visibilityState=0;
     bool valid() const {
         return tab>=0 && tab<=2 && riding>=0 && riding<=2 && battleMax>=180 && battleMax<=800 &&
             battleStart>=180 && battleStart<=battleMax && battleStep>=1 && battleStep<=3 &&
@@ -27,7 +28,8 @@ struct Values {
             battleZoom>=180 && battleZoom<=battleMax && mountMax>=200 && mountMax<=800 &&
             mountZoom>=200 && mountZoom<=mountMax && mountStep>=1 && mountStep<=3 &&
             (mountShoulder==0 || mountShoulder==1) && (mountFirst==0 || mountFirst==1) && lift>=1 && lift<=3 &&
-            ((row>=1 && row<=(tab==2?5:7)) || row==11 || row==12) &&
+            ((row>=1 && row<=(tab==2?5:7)) || row==11 || row==12 || (tab==0 && row==13)) &&
+            (keepVisible==0 || keepVisible==1) && visibilityState>=0 && visibilityState<=4 &&
             maximum>=40 && maximum<=800 && start>=40 && start<=maximum &&
             (first>=0 && first<=2) && (shoulder==0 || shoulder==1) &&
             step>=1 && step<=3 && (enabled==0 || enabled==1) && (active==0 || active==1);
@@ -121,6 +123,7 @@ bool save(const Values& v) {
     auto content="[Camera]\r\nMaximum="+std::to_string(v.maximum)+"\r\nStartup="+std::to_string(v.start)+"\r\nSensitivity="+
         std::to_string(v.step)+"\r\nEnabled="+std::to_string(v.enabled)+
         "\r\nFirstPerson="+std::to_string(v.first>0)+"\r\nShowBody="+std::to_string(v.first==2)+"\r\nShoulder="+std::to_string(v.shoulder)+
+        "\r\nKeepVisible="+std::to_string(v.keepVisible)+
         "\r\nStyle="+std::to_string(preference)+"\r\nMenuX="+std::to_string(posX)+"\r\nMenuY="+std::to_string(posY)+"\r\n[Mount]\r\nMaximum="+std::to_string(v.mountMax)+
         "\r\nZoom="+std::to_string(v.mountZoom)+"\r\nSensitivity="+std::to_string(v.mountStep)+
         "\r\nShoulder="+std::to_string(v.mountShoulder)+"\r\nFirstPerson="+std::to_string(v.mountFirst)+
@@ -314,6 +317,10 @@ std::string request(int op,const Values& v) {
     if(op==0)return readPrefs();
     if(op==6)return readMount();
     if(op==7)return readBattle();
+    if(op==10){
+        auto path=ini();
+        return regular(path) && GetPrivateProfileIntW(L"Camera",L"KeepVisible",0,path.c_str())==1?"1":"0";
+    }
     if(op==1){
         hide();
         if(positionDirty){failed=!save(v);positionDirty=false;}
@@ -375,6 +382,9 @@ int main(){
     v.first=3;assert(!save(v));
     v.maximum=800;v.start=800;v.enabled=1;v.step=2;v.first=0;v.shoulder=0;
     assert(save(v) && readPrefs()=="800 2 1 800 0 0");
+    assert(request(10,v)=="0");
+    v.keepVisible=1;assert(save(v) && request(10,v)=="1");
+    v.keepVisible=0;assert(save(v) && request(10,v)=="0");
     assert(request(4,v)=="hidden");
     // Exercise the real layered window on a hidden test owner, without
     // bringing a window in front of the player or touching the game.
@@ -416,7 +426,12 @@ int main(){
             assert(click(3,0)=="click 3 0");
             assert(click(3,tab==1?2:1)==(tab==1?"click 3 2":"click 3 1"));
             assert(click(tab==2?5:7,1)==(tab==2?"click 5 1":"click 7 1"));
-            if(tab==0)assert(click(5,2)=="click 5 2" && click(6,1)=="click 6 1");
+            if(tab==0){
+                assert(click(5,2)=="click 5 2" && click(6,1)=="click 6 1");
+                assert(click(13,1)=="click 13 1");
+                v.row=13;v.keepVisible=1;assert(request(2,v)=="visible" && click(13,-1)=="click 13 -1");
+                v.keepVisible=0;v.row=1;
+            }
             if(tab==1)assert(click(6,-2)=="click 6 -2" && click(5,-1)=="click 5 -1");
             if(tab==2)assert(click(4,-1)=="click 4 -1");
             assert(!hit(-1,15).row && !hit(width,0).row && !hit(width/2,height-10).row);
@@ -501,7 +516,8 @@ int main(){
                 v.row=extra;
                 ui::Menu(dc,regions,v,k,-1).render(false);
             }
-            v.row=tab==2?4:tab==1?6:5;
+            v.row=tab==2?4:tab==1?6:13;
+            v.visibilityState=1;
             ui::Menu(dc,regions,v,k,-1).render(false);
             GdiFlush();
             constexpr DWORD offset=sizeof(BITMAPFILEHEADER)+sizeof(BITMAPINFOHEADER);
@@ -536,12 +552,12 @@ namespace RC::LuaMadeSimple {
 extern "C" __declspec(dllexport) int centered_menu(lua_State* state) noexcept {
     try {
         RC::LuaMadeSimple::Lua lua(state);
-        if(lua.get_stack_size()!=23)return 0;
-        int args[23]{};
-        for(int i=1;i<=23;++i)if(!lua.is_integer(i))return 0;
+        if(lua.get_stack_size()!=25)return 0;
+        int args[25]{};
+        for(int i=1;i<=25;++i)if(!lua.is_integer(i))return 0;
         for(auto& n:args)n=static_cast<int>(lua.get_integer(1));
         auto msg=request(args[0],{args[1],args[2],args[3],args[4],args[5],args[6],args[7],args[8],
-            args[9],args[10],args[11],args[12],args[13],args[14],args[15],args[16],args[17],args[18],args[19],args[20],args[21],args[22]});
+            args[9],args[10],args[11],args[12],args[13],args[14],args[15],args[16],args[17],args[18],args[19],args[20],args[21],args[22],args[23],args[24]});
         lua.set_string(msg.data(),msg.size());
         return 1;
     }catch(...){return 0;}

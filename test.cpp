@@ -61,9 +61,16 @@ struct FEnumProperty : FProperty {
     FEnumProperty& GetEnum(){return *this;}
 };
 struct FByteProperty : FEnumProperty {};
+using UClass=UScriptStruct;
 struct UObject {
     bool live=true;
     const wchar_t* path=L"/Game/Camera/Z.Z";
+    UClass* cls=nullptr;
+    UClass* GetClassPrivate(){return cls;}
+    FProperty* GetPropertyByNameInChain(const wchar_t* name){
+        for(auto* p=cls->first;p;p=p->next)if(p->GetName()==name)return p;
+        return nullptr;
+    }
     std::wstring GetPathName(UObject*)const{assert(live);return path;}
 };
 struct FWeakObjectPtr {
@@ -96,6 +103,9 @@ struct FBoolProperty : FProperty {
 };
 }
 #include "camera.cpp"
+#if defined(CAMERA_FLIGHT) && defined(_WIN32)
+#include "test_viewport.h"
+#endif
 struct Vec {double x,y,z;};
 struct Shot {
     float length; Vec offset; float minPitch,maxPitch;
@@ -115,6 +125,9 @@ double render(const Views& v, double input, const Speed& s, double speed) {
     return (s.flags&4) ? std::lerp(base,s.distant.length,speed/701.) : base;
 }
 int main(){
+#if defined(CAMERA_FLIGHT) && defined(_WIN32)
+    testViewport();
+#endif
     using namespace RC::Unreal;
     FProperty y{L"Y",L"DoubleProperty Test.Y",8,8,nullptr};
 #ifdef CAMERA_MOUNT

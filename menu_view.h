@@ -17,9 +17,10 @@ struct Regions {
     Zone buttons[44]{};
     int count=0,header=0;
     void add(RectI r,int row,int direction=0){
-#ifdef MENU_TEST
+// Keep the assertion's diagnostic filename identical to the tested V6.15.1
+// menu DLL on every checkout. This string is never used to open a file.
+#line 20 "C:\\Dev\\Silver Palace\\CenteredCamera\\menu_view.h"
         assert(count<44);
-#endif
         if(count<44) buttons[count++]={r,{row,direction}};
     }
     int index(int x,int y) const {
@@ -287,7 +288,7 @@ struct Menu: Canvas {
         int distance=battle?v.battleMax:mount?v.mountMax:v.maximum;
         int initial=battle?v.battleStart:mount?v.mountZoom:v.start;
         int step=battle?v.battleStep:mount?v.mountStep:v.step;
-        const int pitch=compact?(mount?36:42):mount?46:53;
+        const int pitch=compact?(battle?42:36):battle?53:46;
         int y=cy+(compact?28:34);
         section(cy,L"Z O O M",battle?L"180 – 800":mount?L"200 – 800":L"40 – 800");
         valueRow(y,1,L"Max zoom distance",distance);
@@ -313,6 +314,7 @@ struct Menu: Canvas {
         }else{
             valueRow(y,5,L"First person",v.first,L"Off|Hidden|Body");
             valueRow(y+pitch,6,L"Camera position",v.shoulder,L"Center|Shoulder");
+            valueRow(y+2*pitch,13,L"Keep visible up close",v.keepVisible,L"Off|On");
         }
     }
     const wchar_t* hint(){
@@ -325,6 +327,13 @@ struct Menu: Canvas {
             L"Try High if your mount blocks your view.",L"Reset only the Mount settings."};
         const wchar_t* fight[]={L"Set how far you can zoom out in a fight.",L"Set zoom for this fight and future fights.",foot[2],
             L"Use the game’s camera or your own zoom settings.",L"Reset only the Combat settings."};
+        if(v.row==13){
+            if(v.visibilityState==2)return L"Fade settings unavailable. No changes made.";
+            if(v.visibilityState==3)return L"Another mod controls close-up visibility.";
+            if(v.visibilityState==4)return L"Fade settings changed. Paused until restart.";
+            if(v.visibilityState==0)return L"Checks visibility in third person on foot.";
+            return L"Stop your character fading in close third person.";
+        }
         if(v.row==master)return foot[3];
         if(v.row==styleButton)return L"Switch between Compact, Nocturne and Ivory.";
         return (mount?ride:battle?fight:foot)[v.row-1];

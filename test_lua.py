@@ -110,7 +110,7 @@ controller.Pawn=pawn;frame(1);frame(0.02);check(720)
 fail=true;frame(1);local n=#calls;frame(1);assert(#calls==n)
 assert(events[#events]:find("disabled: failed native"))
 '''
-fixture = fixture.replace('centered%-v5%', 'centered%-v614%').replace(
+fixture = fixture.replace('centered%-v5%', 'centered%-v6157%').replace(
     'z>=40 and z<=800', '(z==1 or (z>=40 and z<=800))')
 fixture = fixture.replace('function(p,d,t,z)', 'function(p,d,t,z,y,h,lo,hi,distance,side,down,rear,battle,motion,angles,override,additive,modes,start,loop)').replace(
     'table.insert(calls,{d,z})', 'assert(lo and hi and distance and side and down and rear and battle);assert(motion and angles and override and additive and modes);assert(start and loop);boostKeys={start,loop};modeMask=modes;flightModes={motion,angles,override,additive};requested=battle;assert(battle==0 or (battle>=180 and battle<=800 and distance==0 and h==0));assert(math.abs(down)<=89 and rear>=0 and rear<=44);assert((down==0 and rear==0) or (z==1 and h>0));assert(h~=6 or (rear<=34 and (rear==0 or down>35)));tilt={down,rear};air={lo,hi,distance,side};if h==-1 then restored=(restored or 0)+1;return "restore only" end;assert(y>=0 and y<=math.min(70,z//4));assert(h==0 or (z==1 and (h==6 or h==35 or h==55 or h==75)));table.insert(calls,{d,z,y,h})')
@@ -128,6 +128,22 @@ regression = regression.replace('#calls==6', '#calls==85').replace(
 mock = r'''
 local find=StaticFindObject
 function StaticFindObject(name)
+    if name:find("Default__KismetSystemLibrary",1,true) then
+        return {IsValid=function() return true end,SphereTraceSingle=function(self,owner,eye,dest,radius,channel)
+            if traceError then error("sweep unsupported") end
+            traces=(traces or 0)+1
+            lastSweep={owner=owner,eye=eye,dest=dest,radius=radius}
+            assert(channel==1)
+            if owner==pawn then
+                assert(radius==60 or radius==120)
+            else
+                assert(owner==mount and (radius==36 or radius==60 or radius==120) and dest.X<eye.X)
+            end
+            if badTrace then return nil end
+            if obstacle then return math.sqrt((dest.X-eye.X)^2+(dest.Y-eye.Y)^2+(dest.Z-eye.Z)^2)>obstacle end
+            return wall==true or (radius==120 and narrow==true) or (radius>=60 and tight==true)
+        end}
+    end
     local socket=name:match("ESocketOffsetControlMode")
     if socket or name:match("ESPCameraStateOverrideConfigMode") then
         if noEnum then return nil end
@@ -153,6 +169,25 @@ end
 function FindObject() return nil end
 local camera = package.loadlib
 package.loadlib=function(path,name)
+    if name=="centered_viewport" then
+        assert(mode~="baseline")
+        return function(...)
+            if select("#",...)==0 then return "ready" end
+            if select("#",...)==2 then
+                local manager,enabled=...
+                assert(manager==controller.PlayerCameraManager:GetAddress() and mode~="baseline")
+                visibilityCalls=(visibilityCalls or 0)+1
+                lastVisibility=enabled
+                if enabled==1 then enabledCalls=(enabledCalls or 0)+1 end
+                return visibilityResult or (enabled==1 and "applied" or "ready")
+            end
+            assert(select("#",...)==((...)==4 and 18 or (...)==1 and 13 or 12))
+            lateRequest={...}
+            assert(lateRequest[12]>=1 and lateRequest[12]<=((...)==4 and 1000000 or 100))
+            assert(math.type(lateRequest[12])=="integer")
+            return viewportReport or "queued"
+        end
+    end
     if name=="centered_baseline" then
         return function(p,d,...)
             if not p then return mode or "normal" end
@@ -211,9 +246,10 @@ package.loadlib=function(path,name)
             return result
         end
     end
-    assert(path:match("CenteredCamera\\menu%-v6141%.dll$"))
+    assert(path:match("CenteredCamera\\menu%-v6151%.dll$"))
     if unavailable then return nil,"missing test panel" end
-    return function(op,row,zoom,start,level,enabled,active,first,shoulder,tab,riding,mmax,mzoom,mstep,mside,mfirst,lift,bmax,bstart,bstep,bon,state,current)
+    return function(op,row,zoom,start,level,enabled,active,first,shoulder,tab,riding,mmax,mzoom,mstep,mside,mfirst,lift,bmax,bstart,bstep,bon,state,current,keep,support)
+        if op==10 then return keepPref or "0" end
         if op==7 then return battlePrefs end
         if op==6 then return mountPrefs end
         if op==0 then return prefs end
@@ -226,9 +262,10 @@ package.loadlib=function(path,name)
         assert(op==2 or op==3 or op==5)
         visible=true; screen={row=row,zoom=zoom,start=start,level=level,enabled=enabled,active=active,first=first,shoulder=shoulder,
             tab=tab,riding=riding,mmax=mmax,mzoom=mzoom,mstep=mstep,mside=mside,mfirst=mfirst,lift=lift,
-            bmax=bmax,bstart=bstart,bstep=bstep,bon=bon,state=state,current=current}
+            bmax=bmax,bstart=bstart,bstep=bstep,bon=bon,state=state,current=current,keep=keep,support=support}
         if op==3 or op==5 then
             if noWrite then return "unsaved" end
+            keepPref=tostring(keep)
             battlePrefs=("%d %d %d %d"):format(bmax,bstart,bstep,bon)
             mountPrefs=("%d %d %d %d %d %d"):format(mmax,mzoom,mstep,mside,mfirst,lift)
             prefs=("%d %d %d %d %d %d"):format(start,level,enabled,zoom,first,shoulder)
@@ -338,7 +375,7 @@ key("Down");key("Left");assert(prefs=="720 1 1 760 0 0")
 frame(.02,1);check(740);assert(screen.zoom==760)
 key("Right");key("Right");assert(prefs=="720 3 1 760 0 0")
 frame(.02,1);check(680)
-for _,row in ipairs({5,6,7,12,4}) do key("Down");assert(screen.row==row) end
+for _,row in ipairs({5,6,13,7,12,4}) do key("Down");assert(screen.row==row) end
 key("Left");assert(screen.active==1 and prefs=="720 3 0 760 0 0")
 key("Home");assert(not visible)
 speed=701;frame(1);check(680)
@@ -1480,11 +1517,15 @@ for enabled in (0,1):
     env=launch("440 2 1 800 2 0",battle_prefs=f"800 760 2 {enabled}")
     env.globals().custom=enabled==1
     env.execute(swap.replace("assert(requested==760)","assert(requested==(custom and 760 or 0))")+"""
+    lateRequest=nil
     scene(200,214,75,-10,80);frame(.2,1);frame(.2,1)
     local bone=system.CoreModule.OriginCameraBoneInfo
     assert(bone.SpringArmLength==200 and bone.SocketOffset.Y==75)
     frame(.35,1);applied(440)
-    assert(bone.SpringArmLength==(custom and 760 or 200) and bone.SocketOffset.Y==(custom and 0 or 75))
+    for i=1,80 do frame(.2,1) end
+    assert(bone.SpringArmLength==200 and bone.SocketOffset.Y==75 and bone.SocketOffset.Z==-10)
+    assert(not lateRequest and requested==0 and table.concat(events):find("combat aim held"))
+    applied(440)
     for _,cut in ipairs({{420,58,0,40,69.6},{230,85,15,0,90.8},{230,84,15,0,67.2},{230,224,15,0,80}}) do
         scene(table.unpack(cut));frame(.7,-1);applied(440);assert(requested==0)
         assert(system.CoreModule.OriginCameraBoneInfo.SpringArmLength==cut[1])
@@ -1556,4 +1597,413 @@ assert(table.concat(events):find("baseline measurement unavailable",1,true))
 launch(baseline.globals().prefs).execute("frame(1);frame(.02);check(800)")
 launch(mode="error").execute('assert(not tick and #calls==0)')
 print("Baseline one launch, no camera writes, menu status, failed reads and return to On passed")
-print("V5 and V6.14.1 controls, flight settings, landing, cancellation, fallback and on-foot recovery passed")
+print("V5 and V6.15.7 controls, flight settings, landing, cancellation, fallback and on-foot recovery passed")
+
+# V6.15 routes. Keep ownership, cinematic gates and collision separate
+# from native geometry tests. Each command is for exactly one viewport.
+launch(mount_prefs="800 800 2 0 1 3").execute("simulateFlight=true;"+fly_replay+"""
+speed=1234
+airborne(800,0,45,95,.2)
+airborne(800,0,20,115,.2,12);airborne(800,0,20,115,.05,3)
+assert(lateRequest and lateRequest[1]==1 and lateRequest[4]==55)
+assert(lateRequest[9]==80000 and lateRequest[10]==20000 and lateRequest[11]==1)
+lateRequest=nil
+airborne(200,0,20,115,.05);assert(not lateRequest)
+airborne(200,0,20,115,.05,-12);airborne(200,0,20,115,.05,-3)
+assert(lateRequest[9]==20000 and lateRequest[10]==80000 and lateRequest[11]==2 and traces==2)
+assert(lastSweep.radius==120)
+narrow=true;airborne(200,0,20,115,.05)
+assert(lateRequest[11]==1 and traces==4 and lastSweep.radius==60)
+narrow=false;badTrace=true;airborne(200,0,20,115,.05);assert(lateRequest[11]==0)
+badTrace=false
+wall=true;airborne(200,0,20,115,.05);assert(lateRequest[11]==0)
+traceError=true;airborne(200,0,20,115,.05);assert(lateRequest[11]==0)
+lateRequest=nil
+airborne(200,0,45,95,.2);assert(not lateRequest)
+controller.bCinematicMode=true;airborne(200,0,20,115,.2);assert(not lateRequest)
+controller.bCinematicMode=false;external=true;airborne(200,0,20,115,.2);assert(not lateRequest)
+""")
+launch("800 2 1 800 2 0",battle_prefs="800 800 2 1").execute(fight + """
+scene(800,800);frame(.15);frame(.15);for i=1,10 do frame(.03) end
+assert(lateRequest and lateRequest[1]==2 and lateRequest[4]==5)
+for id=71,74 do
+    lateRequest=nil
+    controller.Pawn=setmetatable({GetAddress=function() return id end},{__index=pawn})
+    frame(.12);assert(not lateRequest)
+    scene(800,152);frame(.2);assert(not lateRequest)
+    scene(800,800);frame(.2);frame(.25);assert(not lateRequest)
+    frame(.3);frame(.05);assert(lateRequest and lateRequest[1]==2 and lateRequest[4]==id)
+    assert(lateRequest[12]>0 and lateRequest[12]<25)
+    assert(lateRequest[9]==80000 and lateRequest[10]==80000)
+    lateRequest=nil
+    scene(800,800,0,40,52);frame(.02);assert(not lateRequest)
+end
+scene(800,152);frame(.2);assert(not lateRequest)
+scene(800,800,0,-30,90);frame(.2);assert(not lateRequest)
+""")
+launch("800 2 1 800 2 0",battle_prefs="800 800 2 0").execute(fight+"""
+scene(800,800);frame(.2);frame(.2);frame(.4);assert(not lateRequest)
+""")
+print("V6.15 viewport routing, sweep, boost limits, combat cuts and four handoffs passed")
+# Recorded Global 16:57:58, 16:58:15 and 16:59:00. Both ramps must
+# participate, with a new clearance check on every outward adjustment.
+launch(mount_prefs="800 800 2 0 1 3").execute(fly_replay+"""
+airborne(800,0,45,95,.2)
+local function checkView(held,z,fov,wheel,target,safe)
+    lateRequest=nil
+    local old=traces or 0
+    airborne(held,0,z,fov,.033,wheel)
+    if not target then assert(not lateRequest);return end
+    assert(lateRequest and lateRequest[1]==1 and lateRequest[9]==math.floor(held*100+.5))
+    assert(lateRequest[10]==target*100 and lateRequest[11]==safe and lateRequest[12]==100)
+    assert((traces or 0)-old==(target>held and (wall and 5 or 1) or 0))
+end
+checkView(800,44.2,95.6,12,320,1)
+checkView(800,33.4,104.3,3,200,1)
+checkView(800,23.9,111.9,0,200,1)
+checkView(800,20,115,0,200,1)
+for _,s in ipairs({{770.9,21.2,114},{701.6,24.1,111.7},{394,36.9,101.5},{320.8,40,99},{210,44.6,95.3}}) do
+    checkView(s[1],s[2],s[3],0,200,1)
+end
+checkView(200,45,95,0)
+checkView(200,43.75,96,-12,680,2)
+checkView(200,27.5,109,-3,800,2)
+checkView(200,20,115,0,800,2)
+checkView(276.5,23.2,112.4,0,800,2)
+wall=true;checkView(457.5,33.4,104.3,3,680,0)
+wall=false;checkView(634.2,42.6,96.9,0,680,1)
+checkView(200,45,95,0)
+checkView(200,37.5,95.4,0)
+checkView(200,20,104.3,0)
+checkView(200,10.9,98.8,0)
+controller.bCinematicMode=true;checkView(200,33.4,104.3,0)
+controller.bCinematicMode=false;external=true;checkView(200,33.4,104.3,0)
+""")
+print("V6.15.2 boost entry, braking, reverse wheel, landing and obstruction replay passed")
+launch(mount_prefs="800 800 2 0 1 3").execute(fly_replay+"""
+airborne(800,0,45,95,.2)
+tight=true
+airborne(237,0,21.6,113.7,.016)
+assert(lateRequest[11]==3 and lateRequest[13]==56300 and lastSweep.radius==36)
+tight=false;obstacle=390
+local before=traces
+airborne(200,0,20,115,.016)
+assert(traces-before==6 and lateRequest[10]==80000 and lateRequest[11]==1 and lateRequest[13]==37500)
+obstacle=nil
+for _,extra in ipairs({423,471,519,567,600}) do
+    airborne(200,0,20,115,.016)
+    assert(lateRequest[10]==80000 and lateRequest[13]==extra*100)
+    assert(math.abs(lastSweep.dest.X-lastSweep.eye.X+extra*math.cos(math.rad(-12)))<.01)
+end
+wall=true;airborne(200,0,20,115,.016)
+assert(lateRequest[11]==0 and lateRequest[13]==0)
+wall=false;airborne(200,0,20,115,.016,1)
+assert(lateRequest[10]==76000 and lateRequest[13]==56000)
+badTrace=true;airborne(200,0,20,115,.016)
+assert(lateRequest[11]==0 and lateRequest[13]==0)
+""")
+print("V6.15.5 tight turns, bounded partial clearance, outward recovery and new wheel input passed")
+handoff = swap + """
+function follow(length,range,y,z,fov,lag,dt)
+    scene(length,range,y,z,fov)
+    local bone=system.CoreModule.OriginCameraBoneInfo
+    bone.RelLocationLagOffset={Y=lag}
+    lateRequest=nil
+    frame(dt or .025,1)
+    assert(requested==0 and bone.SpringArmLength==length and bone.SocketOffset.Y==y)
+    applied(440)
+    if lateRequest then
+        assert(lateRequest[1]==3 and lateRequest[4]==77 and lateRequest[10]==76000)
+        assert(lateRequest[9]==math.floor(length*100+.5))
+        return lateRequest[12]
+    end
+end
+"""
+launch("440 2 1 800 2 0",battle_prefs="800 760 2 1").execute(handoff+"""
+-- Shoulder shot, then interpolation to normal combat. Ignore wheel input
+-- during the entire sequence without leaving the player on the left.
+for i=1,20 do assert(not follow(515.6-i*3,521-i*3,70,-30,80,0)) end
+local w=follow(455,461,70,-30,80,0,.065)
+assert(w and w<100)
+for i=1,10 do w=follow(446.7,453,70,-30,80,0) end
+assert(w==100)
+assert(follow(446.2,453,36.3,3.7,80,0)==100)
+assert(follow(420,441,0,40,80,20.8)==100)
+assert(not follow(420,115,0,40,80,0))
+assert(not follow(420,441,0,40,80,0))
+scene(420,441);for i=1,24 do frame(.025) end
+assert(requested==760)
+""")
+launch("440 2 1 800 2 0",battle_prefs="800 760 2 1").execute(handoff+"""
+speed=699
+for _,cut in ipairs({{458,93,0,14.4,50},{294,124,0,0,68},{540,593,0,220,85},
+                     {490,490,0,20,70},{800,152,0,40,80},{446,453,36,4,80}}) do
+    for i=1,23 do assert(not follow(table.unpack(cut))) end
+end
+for i=1,16 do assert(not follow(420,421,0,40,80,0)) end
+assert(not follow(420,98,0,40,68,0))
+for i=1,6 do assert(not follow(420,406,0,40,80,21.6)) end
+local w=follow(420,406,0,40,80,21.6)
+assert(w and w<100)
+for i=1,9 do w=follow(420,406,0,40,80,21.6) end
+assert(w==100)
+controller.bCinematicMode=true;assert(not follow(420,406,0,40,80,21.6))
+controller.bCinematicMode=false;assert(not follow(420,406,0,40,80,21.6))
+assert(not follow(420,152,0,40,80,21.6))
+scene(420,420);for i=1,24 do frame(.025) end
+assert(requested==760 and table.concat(events):find("switch centering moving"))
+""")
+print("V6.15.2 shoulder and moving recovery, interrupted returns, wheel isolation and cinematic replay passed")
+launch("440 2 1 800 2 0",battle_prefs="800 760 2 1").execute(handoff+"""
+-- Simulate a dip below 400 between the observed 520 and 416 samples.
+-- One continuous shoulder return can only acquire centering once.
+for i=1,36 do follow(520-i*2,525-i*2,70,-30,80,0) end
+for _,len in ipairs({420,398,381,372,398,416,470,462}) do
+    assert(follow(len,len+6,70,-30,80,0)==100)
+end
+for i=1,50 do assert(follow(462,468,70,-30,80,0)==100) end
+assert(follow(417.4,416,52.1,-12.1,80,0)==100)
+assert(not follow(304.5,62,15.2,12.4,85.7,0))
+for i=1,40 do assert(not follow(462,468,70,-30,80,0)) end
+local _,starts=table.concat(events):gsub("switch centering shoulder","")
+assert(starts==1)
+""")
+launch("440 2 1 800 2 0",battle_prefs="800 760 2 1").execute(handoff+"""
+for i=1,35 do follow(462,468,70,-30,80,0) end
+for i=1,23 do follow(420,421,0,40,80,0,.02) end
+scene(420,421);frame(.06)
+assert(requested==760)
+scene(760,761);lateRequest=nil;frame(.02)
+assert(lateRequest and lateRequest[1]==2 and lateRequest[12]==100)
+""")
+for fps in (30,60,120):
+    for choice in (180,800):
+        env=launch("440 2 1 800 2 0",battle_prefs=f"800 {choice} 2 1")
+        env.globals().fps,env.globals().choice=fps,choice
+        env.execute(fight+"""
+        local dt=1/fps
+        function holdAim()
+            scene(200,214,75,-10,80)
+            for i=1,fps do
+                lateRequest=nil;frame(dt,1)
+                assert(not lateRequest and requested==0)
+                local b=system.CoreModule.OriginCameraBoneInfo
+                assert(b.SpringArmLength==200 and b.SocketOffset.Y==75 and b.SocketOffset.Z==-10)
+            end
+            applied(440)
+        end
+        function settle()
+            scene(choice,choice)
+            local w,first=0,nil
+            for i=1,fps do
+                lateRequest=nil;frame(dt)
+                if lateRequest then
+                    assert(lateRequest[1]==2 and lateRequest[10]==choice*100)
+                    first=first or i
+                    local level=lateRequest[12]
+                    assert(level>=w and level-w<=math.ceil(750/fps)+1)
+                    w=level
+                    if i-first>=fps*.2 then assert(w==100) end
+                else assert(not first) end
+            end
+            assert(w==100 and requested==choice)
+        end
+        holdAim();settle();holdAim()
+        -- Normal-looking gaps inside an Ultimate cannot start the ramp.
+        for i=1,3 do
+            scene(choice,choice)
+            for j=1,math.floor(fps*.4) do frame(dt,1);assert(not lateRequest and requested==0) end
+            scene(420,59,0,40,72.1);frame(dt,1);assert(not lateRequest and requested==0)
+        end
+        settle()
+        """)
+print("V6.15.3 aim isolation, single shoulder return, continuous handoff and 180/800 easing at 30/60/120 fps passed")
+# Endpoints from the 17:47 fights. Intervening frames are synthetic.
+exit_setup=fight+"""
+local dt=1/fps
+scene(startZoom,startZoom)
+for i=1,fps do frame(dt) end
+assert(requested==startZoom and lateRequest[1]==2 and lateRequest[12]==100)
+function leaving(t,scroll)
+    local len=startZoom+(endZoom-startZoom)*t
+    scene(len,len,0,40-lift*t,80+wide*t)
+    lateRequest=nil
+    frame(dt,scroll)
+    return lateRequest
+end
+"""
+def exit_replay(start=180,end=320,lift=55,wide=0,fps=60):
+    env=launch(f"{end} 2 1 800 2 0",battle_prefs=f"800 {start} 2 1")
+    g=env.globals()
+    g.startZoom,g.endZoom,g.lift,g.wide,g.fps=start,end,lift,wide,fps
+    env.execute(exit_setup)
+    return env
+
+for fps in (30,60,120):
+    for pair in ((180,320,55,0),(800,800,60,10),(800,320,55,0)):
+        exit_replay(*pair,fps).execute("""
+        local previous,count=1000000,0
+        for i=1,fps do
+            local t=math.min(1,i/(fps*.28))
+            local command=leaving(t)
+            if command then
+                local wideSweep=math.abs(startZoom-endZoom)>=280
+                assert(command[1]==4 and command[10]==endZoom*100 and command[11]==(wideSweep and 4 or 3))
+                local initial=1/(fps*.28)
+                assert(command[12]<=previous and command[13]==math.floor((startZoom+(endZoom-startZoom)*initial)*100+.5))
+                assert(command[14]==math.floor(lift*(t-initial)*100+.5))
+                assert(command[15]==math.floor((80+wide*initial)*100+.5))
+                assert(lastSweep.owner==pawn and lastSweep.radius==(wideSweep and 120 or 60))
+                assert(system.CoreModule.OriginCameraBoneInfo.SpringArmLength==startZoom+(endZoom-startZoom)*t)
+                previous,count=command[12],count+1
+            end
+        end
+        local duration=endZoom>startZoom and .50 or .42
+        assert(math.abs(count-duration*fps)<1.01 and previous<=20000 and not lateRequest)
+        assert(requested==0)
+        applied(endZoom)
+        """)
+for interruption in ("scene(200,214,75,-10,80)", "scene(420,59,0,40,72.1)",
+                     "controller.bCinematicMode=true", "external=true", "remote=true",
+                     "cameraActor.GetAddress=function() return 202 end", "controller.Pawn=mount",
+                     "wall=true", "traceError=true", "badTrace=true", "scene(185,185,0,39.8,80)"):
+    exit_replay().execute("""
+    assert(leaving(.2)[1]==4)
+    scene(250,250,0,12.5,80)
+    lateRequest=nil
+    """+interruption+"""
+    frame(.016)
+    assert(not lateRequest)
+    """)
+exit_replay().execute("assert(leaving(.2)[1]==4 and not leaving(.6,1))")
+exit_replay().execute("assert(not leaving(1))")
+exit_replay().execute("""
+assert(leaving(.2)[1]==4)
+viewportReport="exit turn arm=240 selected=320"
+leaving(.4)
+assert(not leaving(.6))
+""")
+exit_replay().execute("""
+scene(420,59,0,40,72.1);frame(.02);assert(not leaving(.2))
+""")
+exit_replay(lift=60,wide=10,fps=75).execute("""
+controller.PlayerCameraManager.GetCameraRotation=function() return {Yaw=0,Pitch=0} end
+local first=leaving(3.3/140)
+assert(first[16]==18330 and first[17]==0 and first[11]==3)
+assert(math.abs(lastSweep.eye.X+320)<.01 and math.abs(lastSweep.dest.X+183.3)<.01)
+for i=1,37 do
+    local nextRequest=leaving(1)
+    assert(nextRequest[1]==4 and nextRequest[16]==first[16] and nextRequest[17]==first[17])
+end
+for i=1,5 do leaving(1) end
+assert(not lateRequest and table.concat(events):find("combat exit complete"))
+""")
+exit_replay().execute("""
+obstacle=30
+assert(leaving(.05)[11]==1)
+assert(not leaving(.75))
+assert(table.concat(events):find("combat exit blocked"))
+""")
+print("V6.15.5 gradual and abrupt combat exits, aim, cut, wheel, owner and obstacle cancellation passed")
+# 18:38:33: pausing the combat camera restored its keyframes one tick
+# before the arm went outside the blend. The excursion length was not logged.
+for fps in (30,60,75,120):
+    exit_replay(lift=60,wide=10,fps=fps).execute("""
+    for i=1,math.floor(fps*.20) do
+        assert(leaving(i/(fps*.34))[1]==4)
+        assert(requested==180,"combat keys released during the exit")
+    end
+    assert(table.concat(events):find("combat paused"))
+    for _,arm in ipairs({344,338,326,320}) do
+        scene(arm,arm,0,-12,89)
+        lateRequest=nil;frame(1/fps)
+        assert(lateRequest and lateRequest[1]==4 and lateRequest[10]==32000)
+    end
+    for i=1,fps do leaving(1) end
+    assert(requested==0 and not lateRequest and table.concat(events):find("combat exit complete"))
+    """)
+for interruption in ("scene(200,214,75,-10,80)", "scene(420,59,0,40,72.1)",
+                     "controller.bCinematicMode=true", "wall=true", "scene(500,500,0,-18,90)",
+                     "controller.Pawn=mount", "external=true", "scene(168,168,0,16,84)"):
+    exit_replay(lift=60,wide=10).execute("""
+    for i=1,10 do assert(leaving(i/22)[1]==4) end
+    assert(requested==180)
+    lateRequest=nil
+    """+interruption+"""
+    frame(.016)
+    assert(not lateRequest and requested==0,"interruption kept the combat hold")
+    """)
+print("V6.15.6 combat key release, overshoot, zoom bounds and same-tick interruptions passed")
+# 18:55:11 held 179.2 / Z 36.2 after aim. At 19:00:07 the other
+# exit started at 182.8 / Z 38.8. Intervening frames are synthetic.
+for fps in (30,60,75,120,165):
+    for arm,z in ((179.2,36.2),(180,40)):
+        env=exit_replay(fps=fps)
+        env.globals().restArm,env.globals().restZ=arm,z
+        env.execute("""
+        local dt=1/fps
+        scene(200,214,75,-10,80)
+        for i=1,math.ceil(.35*fps) do
+            lateRequest=nil;frame(dt)
+            assert(not lateRequest or lateRequest[1]~=4)
+        end
+        scene(restArm,182,0,restZ,80)
+        for i=1,math.ceil(1.4*fps) do
+            lateRequest=nil;frame(dt)
+            assert(not lateRequest or lateRequest[1]~=4)
+        end
+        assert(requested==180 and lateRequest[1]==2 and lateRequest[12]==100)
+        local first,last,drop
+        for i=1,fps do
+            local t=math.min(1,i/(.42*fps))
+            local len=restArm+(320-restArm)*t
+            local height=restZ-(restZ+20)*t
+            scene(len,len,0,height,80+10*t)
+            lateRequest=nil;frame(dt)
+            if lateRequest and lateRequest[1]==4 then
+                first=first or i
+                drop=drop or math.floor(100*(height+20)+.5)
+                local u=(i-first)*dt/.5
+                assert(lateRequest[18]==drop and lateRequest[10]==32000 and requested==180)
+                assert(lateRequest[12]==math.floor(1000000*(1-u)^2*(1+2*u)+.5))
+                assert(not last or lateRequest[12]<last)
+                last=lateRequest[12]
+            elseif first then
+                assert((i-first)*dt>=.5-1e-6 and requested==0)
+            end
+        end
+        assert(first and first<=3 and not lateRequest and requested==0)
+        assert(table.concat(events):find("combat exit complete"))
+        """)
+exit_replay().execute("""
+-- A suspension on the first step must not release the presets first.
+scene(204,207,0,29,81.7)
+lateRequest=nil;frame(.099)
+assert(lateRequest and lateRequest[1]==4 and requested==180)
+assert(table.concat(events):find("combat exit deferring preset restore"))
+scene(200,214,75,-10,80)
+lateRequest=nil;frame(.015)
+assert(not lateRequest and requested==0)
+""")
+print("V6.15.7 verified post-aim and normal exits at 30/60/75/120/165 fps and first-tick restore ordering passed")
+for result, status in (("ready",1),("external",3),("unavailable FadeCurve",2),("conflict",4)):
+    env=launch("120 2 1 800 2 0")
+    env.globals().visibilityResult=result
+    env.globals().expected=status
+    env.execute("""
+    frame(1);frame(.2);key("Home")
+    assert(screen.keep==0 and screen.support==expected and not enabledCalls)
+    tap(13,1)
+    if expected==1 then
+        assert(screen.keep==1 and keepPref=="1" and lastVisibility==1)
+        local before=enabledCalls
+        controller.bCinematicMode=true;frame(.1);assert(enabledCalls==before)
+        controller.bCinematicMode=false;frame(.6);key("Home")
+        tap(13,-1);assert(screen.keep==0 and keepPref=="0" and lastVisibility==0)
+        tap(13,1);tap(7,1);assert(screen.keep==0 and keepPref=="0")
+        tap(8,0);tap(9,0);tap(13,1);assert(screen.tab==1 and keepPref=="0")
+    else
+        assert(screen.keep==0 and not enabledCalls)
+    end
+    """)
+print("Close-up switch, defaults, third-person scope, reset, external remover and missing fields passed")
