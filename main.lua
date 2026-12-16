@@ -17,8 +17,18 @@ if size(dir.."\\..\\..\\..\\SilverPalaceClient-Win64-Shipping.exe")~=222477112 o
     log("disabled: check client or UE4SS version")
     return
 end
-local check,why=package.loadlib(dir.."\\centered-v5.dll","centered_camera")
-if not check then log("disabled: "..tostring(why)); return end
+local library=dir.."\\centered-v614.dll"
+local inspect=package.loadlib(library,"centered_baseline")
+local mode=inspect and inspect()
+if mode~="normal" and mode~="baseline" then
+    log("disabled: unable to verify one-time baseline request");return
+end
+local baseline=mode=="baseline"
+local check,why
+if not baseline then
+    check,why=package.loadlib(library,"centered_camera")
+    if not check then log("disabled: "..tostring(why)); return end
+end
 local seen={}
 local function once(s)
     if not seen[s] then seen[s]=true; log(s) end
@@ -53,6 +63,15 @@ local function activeBoom(pawn)
         if arm:GetAddress()==parent:GetAddress() then return arm,cameras[1] end
     end
 end
+local ride={maximum=800,zoom=480,step=2,shoulder=0,first=0,lift=3}
+local battle={maximum=800,start=420,step=2,enabled=1,zoom=420,state=0}
+local riding,tab,footZoom,profile=false,0,800,"unknown"
+local shoulder=0
+local function lateral(z)
+    local side=riding and ride.shoulder or shoulder
+    return side==1 and math.min(70,math.floor(z/4)) or 0
+end
+local live={}
 local function adjustBoom(pc,pawn,arm,camera,target)
     if not valid(arm) or not valid(camera) or not camera:IsActive() or not arm:IsActive() then return end
     local view=pc:GetViewTarget()
@@ -60,12 +79,121 @@ local function adjustBoom(pc,pawn,arm,camera,target)
     local length=arm.TargetArmLength
     local offset=arm.SocketOffset
     if finite(length) and length>0 and length<=2000 and finite(offset.Y) and math.abs(offset.Y)<500 then
+        if math.abs(length-target)>0.01 or math.abs(offset.Y-lateral(target))>0.01 then
+            live.reason="direct boom changed"
+        end
         if math.abs(length-target)>0.01 then arm.TargetArmLength=target end
-        if math.abs(offset.Y)>0.01 then offset.Y=0 end
+        if math.abs(offset.Y-lateral(target))>0.01 then offset.Y=lateral(target) end
     end
 end
 
-local target=800
+-- Startup always uses a third-person distance. The extra stop is session-only.
+local target,initial,sensitivity,enabled,active,maximum=800,800,2,1,1,800
+local allowFirst=0
+local panel,panelError=package.loadlib(dir.."\\menu-v614.dll","centered_menu")
+local selected,open,homeKey,arrows,mouse=1,false,nil,nil,false
+-- Resolve the eight named vehicle camera states once. Fly IDs are not
+-- guessed from speed, a camera distance, or the order of the enum.
+local flight={low=0,high=0,active=false}
+local function enumPair(name,a,b)
+    local x,y,mask=-1,-1,0
+    local ok=pcall(function()
+        local e=StaticFindObject("/Script/SPGameFramework."..name)
+        if not valid(e) then e=FindObject("Enum",name) end
+        if not valid(e) then return end
+        e:ForEachName(function(v,k)
+            local label=v:ToString():match("([^:]+)$")
+            if math.type(k)=="integer" and k>=0 and k<=255 then
+                if label==a then x=k elseif label==b then y=k end
+                -- Some flight shots use a third mode. Accept only actual
+                -- non-sentinel members of this session's socket mode enum.
+                if name=="ESocketOffsetControlMode" and label and k<64 and not label:upper():match("MAX$") then
+                    mask=mask | (1 << k)
+                    once(("flight socket mode=%d name=%s"):format(k,label))
+                end
+            end
+        end)
+    end)
+    if ok and x~=y and x>=0 and y>=0 then return x,y,mask end
+    return -1,-1
+end
+local function readFlightKeys()
+    local enum=StaticFindObject("/Script/SPGameFramework.ECameraSpecialMovementTypes")
+    if not valid(enum) then enum=FindObject("Enum","ECameraSpecialMovementTypes") end
+    if not valid(enum) then return end
+    local suffixes={[""]=true,_SprintStart=true,_SprintLoop=true,_Down=true,
+        _GroundMoving=true,_TouchGround=true,_Up=true,_Stall=true}
+    local low,high,count,start,loop=0,0,0,-1,-1
+    local names={}
+    enum:ForEachName(function(name,k)
+        local entry=name:ToString():match("([^:]+)$") or ""
+        local suffix=entry:match("^CSMT_Vehicle_Fly(.*)$")
+        if suffix and suffixes[suffix] and math.type(k)=="integer" and k>=0 and k<128 then
+            names[#names+1]=tostring(k).."=Fly"..suffix
+            if k<64 then low=low | (1 << k) else high=high | (1 << (k-64)) end
+            if suffix=="_SprintStart" then start=k elseif suffix=="_SprintLoop" then loop=k end
+            count=count+1
+        end
+    end)
+    if count>0 then
+        flight.low,flight.high=low,high
+        flight.sprintStart,flight.sprintLoop=start,loop
+        log(("flight named states=%d %s"):format(count,table.concat(names,",")))
+    end
+end
+local function flightSettings()
+    if not riding or profile~="mount" then return 0,0,0,0 end
+    if not flight.checked then
+        flight.checked=true
+        flight.motion,flight.angles,flight.socketModes=enumPair("ESocketOffsetControlMode","MovementAndViewRot","YawPitch")
+        flight.absolute,flight.additive=enumPair("ESPCameraStateOverrideConfigMode","Override","Additive")
+        log(("flight socket modes=%s override modes=%s"):format(tostring(flight.motion>=0),tostring(flight.absolute>=0)))
+        pcall(readFlightKeys)
+        if flight.low==0 and flight.high==0 then once("flight movement names unavailable, keeping game flight camera") end
+    end
+    if flight.low==0 and flight.high==0 then return 0,0,0,0 end
+    local distance=target==1 and ride.zoom or math.max(200,math.min(ride.maximum,target))
+    return flight.low,flight.high,distance,lateral(distance)
+end
+local function message(op)
+    if not panel then return nil end
+    local ok,s=pcall(panel,op,selected,maximum,initial,sensitivity,enabled,active,allowFirst,shoulder,
+        tab,battle.state>0 and 2 or riding and 1 or 0,ride.maximum,ride.zoom,ride.step,ride.shoulder,ride.first,ride.lift,
+        battle.maximum,battle.start,battle.step,battle.enabled,battle.state,battle.zoom)
+    if not ok or not s then
+        once("menu unavailable, keeping camera settings")
+        return nil
+    end
+    return s
+end
+if panel then
+    local data=message(0)
+    local z,w,e,m,f,h=tostring(data):match("^(%d+) ([123]) ([01]) (%d+) ([012]) ([01])$")
+    if z and tonumber(z)>=40 and tonumber(z)<=tonumber(m) and tonumber(m)<=800 then
+        initial,sensitivity,enabled,maximum=tonumber(z),tonumber(w),tonumber(e),tonumber(m)
+        allowFirst,shoulder=tonumber(f),tonumber(h)
+        active,target=enabled,initial
+    else
+        once("menu preferences unavailable, using defaults")
+    end
+    local max,zoom,step,offset,first,lift=tostring(message(6)):match("^(%d+) (%d+) ([123]) ([01]) ([01]) ([123])$")
+    if max and tonumber(zoom)>=200 and tonumber(zoom)<=tonumber(max) and tonumber(max)<=800 then
+        ride={maximum=tonumber(max),zoom=tonumber(zoom),step=tonumber(step),
+              shoulder=tonumber(offset),first=tonumber(first),lift=tonumber(lift)}
+    else
+        once("mount preferences unavailable, using defaults")
+    end
+    local cap,start,level,on=tostring(message(7)):match("^(%d+) (%d+) ([123]) ([01])$")
+    if cap and tonumber(start)>=180 and tonumber(start)<=tonumber(cap) and tonumber(cap)<=800 then
+        battle.maximum,battle.start,battle.step,battle.enabled=tonumber(cap),tonumber(start),tonumber(level),tonumber(on)
+        battle.zoom=battle.start
+    else
+        once("combat preferences unavailable, using defaults")
+    end
+else
+    once("menu failed to load: "..tostring(panelError))
+end
+if baseline then active=0;log("baseline one launch, camera edits off, saved next launch="..enabled) end
 local pc,system,proxy,pawnId,explore,arm,camera
 local nextScan,nextSample=0,0
 local stopped,ready=false,false
@@ -102,17 +230,1003 @@ local function input()
     return 0
 end
 local function blocked()
-    return pc.bShowMouseCursor==true or pc.bCinematicMode==true
+    return mouse or pc.bShowMouseCursor==true or pc.bCinematicMode==true
 end
-local function wheel(now)
-    local n=input()
+-- The camera manager determines the rendered view. A separate target must
+-- track this local pawn at close range before any mesh is changed.
+local first={owner=nil,changed={},refresh=0,entered=0,retry=0}
+local function classLabel(obj)
+    local ok,label=pcall(function() return obj:GetClass():GetFName():ToString() end)
+    return ok and tostring(label):sub(1,90) or "unknown"
+end
+local function flag(read)
+    local ok,b=pcall(read)
+    if ok and type(b)=="boolean" then return b end
+    return nil
+end
+local function viewInfo()
+    if not ready or not valid(pc) then return nil,"controller not ready" end
+    if pc.bCinematicMode==true then return nil,"cinematic" end
+    local pawn=pc.Pawn
+    if not valid(pawn) or pawn:GetAddress()~=pawnId or (first.owner and first.owner~=pawnId) then
+        return nil,"pawn changed"
+    end
+    if not valid(proxy) or not valid(system) then return nil,"no exploration camera" end
+    local manager=pc.PlayerCameraManager
+    if not valid(manager) then return nil,"no camera manager" end
+    local view=pc:GetViewTarget()
+    local hasView=valid(view)
+    local direct=hasView and view:GetAddress()==pawnId
+    local localPC=flag(function() return pc:IsLocalController() end)
+    local localPawn=flag(function() return pawn:IsLocallyControlled() end)
+    local mode=direct and "pawn" or hasView and "proxy" or "manager"
+    local status=("camera route=%s manager=%s target=%s pawn=%s localController=%s localPawn=%s"):format(
+        mode,classLabel(manager),hasView and classLabel(view) or "none",classLabel(pawn),tostring(localPC),tostring(localPawn))
+    once(status)
+    if localPC==false or localPawn==false or (not localPC and not localPawn) then
+        return nil,"local ownership not confirmed"
+    end
+    if hasView and not direct then
+        local pawnType=StaticFindObject("/Script/Engine.Pawn")
+        if not valid(pawnType) or flag(function() return view:IsA(pawnType) end)~=false then
+            return nil,"other pawn or unverified view class"
+        end
+    end
+    return {mode=mode,id=hasView and view:GetAddress() or 0,manager=manager:GetAddress()}
+end
+local function closeView(route,transfer)
+    local manager=pc.PlayerCameraManager
+    local pos=pc.Pawn:K2_GetActorLocation()
+    local eye=manager:GetCameraLocation()
+    local yaw=math.rad(manager:GetCameraRotation().Yaw)
+    local x,y,z=pos.X-eye.X,pos.Y-eye.Y,eye.Z-pos.Z
+    local back=x*math.cos(yaw)+y*math.sin(yaw)
+    local side=y*math.cos(yaw)-x*math.sin(yaw)
+    local ok,actual=pcall(function() return system.CoreModule.OriginCameraBoneInfo.SpringArmLength end)
+    if not ok or not finite(actual) then actual=nil end
+    local detail=("back=%.1f side=%.1f height=%.1f arm=%s"):format(back,side,z,
+        actual and ("%.1f"):format(actual) or "unknown")
+    if not finite(back) or not finite(side) or not finite(z) or math.abs(back)>68 or
+       math.abs(side)>32 or z < -40 or z>125 then return false,detail end
+    if route.mode=="manager" and not actual then return false,"no target or arm readback" end
+    -- A party handoff can inherit the previous one-unit arm before the
+    -- first exploration scan. Never use that shortcut on manual entry.
+    if transfer and not actual then return false,detail end
+    if actual and math.abs(actual-40)>12 and
+       not (transfer and math.abs(actual-1)<=0.5) then return false,detail end
+    return true,detail
+end
+-- Leave the game's casting policy alone. Only temporarily retain shadows
+-- on visible, shadow-casting parts we are about to hide ourselves.
+local function keepShadow(mesh,entry)
+    if entry.shadow or mesh.bHiddenInGame~=false or mesh.CastShadow~=true or
+       mesh.bCastHiddenShadow~=false then return end
+    mesh:SetCastHiddenShadow(true)
+    entry.shadow=mesh.bCastHiddenShadow==true
+    if not entry.shadow then once("first-person hidden shadow unavailable") end
+end
+local function restoreOne(id,entry)
+    local ok=pcall(function()
+        local mesh=entry.mesh
+        if not valid(mesh) or mesh:GetAddress()~=id then return end
+        local owner=mesh:GetOwner()
+        if not valid(owner) or owner:GetAddress()~=entry.owner then return end
+        if entry.direct then
+            if mesh.bOwnerNoSee==true then mesh:SetOwnerNoSee(false) end
+            assert(mesh.bOwnerNoSee==false)
+        else
+            if mesh.bHiddenInGame==true then mesh:SetHiddenInGame(false,false) end
+            assert(mesh.bHiddenInGame==false)
+        end
+        if entry.shadow and mesh.bCastHiddenShadow==true then
+            mesh:SetCastHiddenShadow(false)
+            assert(mesh.bCastHiddenShadow==false)
+        end
+    end)
+    if ok then first.changed[id]=nil
+    else once("first-person mesh restore pending") end
+    return ok
+end
+local function restoreMeshes(now)
+    for id,entry in pairs(first.changed) do
+        restoreOne(id,entry)
+    end
+    first.retry=now+0.5
+end
+local function leaveFirst(now,reason)
+    first.pending=nil
+    if not first.owner then return end
+    local mounted=first.rider
+    first.down,first.rear,first.aimAt=nil,nil,nil
+    first.advance,first.strideUntil,first.body=nil,nil,nil
+    first.downView,first.nextPitch,first.clear=nil,nil,nil
+    first.parked,first.riderSeen=nil,nil
+    first.owner,first.route,first.rider,first.unsafe=nil,nil,nil,nil
+    target=mounted and ((reason=="wheel" or reason=="close stop timeout") and 200 or ride.zoom) or 40
+    nextScan=0;settle=now+0.35;followup=now+1.25
+    restoreMeshes(now)
+    log((mounted and "mount first-person exit " or "first-person exit ")..reason.." target="..target)
+end
+-- Release the old meshes immediately. Keep only the request while the
+-- complete camera profile distinguishes a party swap from mounting.
+local function pauseFoot(now,swap)
+    if first.owner and not first.rider and allowFirst>0 then
+        first.resume={id=first.owner,route=first.route,retry=now+0.25,swap=swap and now+2 or nil}
+    end
+    leaveFirst(now,swap and "player changed" or "outside close view")
+end
+local function retryFoot(now)
+    local req=first.resume
+    if not req or riding or first.owner or first.pending then return end
+    if allowFirst==0 or target~=40 or pc.bCinematicMode==true or
+       (req.swap and now>req.swap) then first.resume=nil;return end
+    if next(first.changed) then return end
+    if req.swap then
+        if battle.state~=0 or battle.pending or profile~="foot" then first.resume=nil;return end
+        if pawnId==req.id or blocked() or (req.check and now<req.check) then return end
+        req.check=now+0.06
+        local route=viewInfo()
+        if not route then return end
+        local known=route.mode=="pawn" or (route.mode=="proxy" and
+            classLabel(pc:GetViewTarget())=="SPCameraManagerProxyActor" and
+            classLabel(pc.PlayerCameraManager)=="SPPlayerCameraManager")
+        if not known or route.manager~=req.route.manager or
+           flag(function() return pc:IsLocalController() end)~=true or
+           flag(function() return pc.Pawn:IsLocallyControlled() end)~=true then
+            first.resume=nil;return
+        end
+        if not closeView(route,true) then return end
+        first.resume=nil
+        first.pending={route=route,deadline=now+0.5,retry=now,auto=true,transfer=true}
+        return
+    end
+    if now<req.retry then return end
+    req.retry=now+0.25
+    if blocked() then req.stable=nil;return end
+    local route=viewInfo()
+    local sameProxy=req.dismount and route and route.mode=="proxy" and
+        classLabel(pc:GetViewTarget())=="SPCameraManagerProxyActor"
+    if not route or pawnId~=req.id or profile~="foot" or route.manager~=req.route.manager or
+       (route.id~=req.route.id and not sameProxy) or route.mode~=req.route.mode then
+        first.resume=nil;log("first-person resume canceled, view changed");return
+    end
+    if not closeView(route) then req.stable=nil;return end
+    if not req.stable then req.stable=true;return end
+    first.resume=nil
+    first.pending={route=route,deadline=now+0.5,retry=now,auto=true}
+    log("first-person resuming on foot")
+end
+-- Body mode reuses the character's own meshes. A combined mesh can still
+-- include the head. Only reveal it while looking down, with hysteresis so
+-- moving the aim a fraction of a degree does not toggle the entire model.
+local bodyLift=6
+-- Each new pawn gets its own three eye references. A tall character can
+-- settle near 63 standing and 84 sprinting. Never learn across a switch,
+-- from a single sample, or from the arm while it is blending in.
+local eyeBand=23 -- includes the observed 62.7 to 84.8 transition
+local function learnEye(b,pace,height,now)
+    local ref=b.levels[pace]
+    local delta=math.abs(height-(ref or b.anchor or height))
+    if height< -12 or height>100 or delta>eyeBand or (ref and delta<7) or
+       (b.anchor and math.abs(height-b.anchor)>eyeBand) then
+        b.probe=nil;return
+    end
+    local p=b.probe
+    if not p or now-p.last>0.35 or math.abs(height-p.base)>5 then
+        b.probe={base=height,last=now,sum=height,count=1}
+        return
+    end
+    if now-p.last<0.04 then return end
+    p.last,p.sum,p.count=now,p.sum+height,p.count+1
+    if p.count<3 then return end
+    local level=p.sum/p.count
+    b.levels[pace],b.probe=level,nil
+    b.anchor=b.anchor or level
+    log(("body reference height=%.1f pace=%s"):format(level,pace))
+end
+
+-- Yaw changes during a turn can make forward velocity zero at full speed.
+-- Use horizontal speed and vary the reach by calibrated height. The lowest
+-- pivot needs less reach to keep the feet inside the frame at steep pitch.
+local function ramp(x) return math.max(0,math.min(1,x)) end
+local function followStride(b,speed,now)
+    local down=first.down or 0
+    local old=first.advance or 0
+    local dt=b.last and now-b.last or 0.15
+    if dt<0.04 and down>35 then return end
+    local sprint=speed>=580 or (b.pace=="sprint" and speed>=515)
+    local moving=speed>=110 or (b.pace=="move" and speed>=65)
+    local pace=sprint and "sprint" or moving and "move" or "stand"
+    if b.pace~=pace then b.pace,b.probe=pace,nil end
+    local level=b.levels.sprint or b.levels[pace] or b.anchor or 64
+    local reach=14+8*ramp((level-8)/28)+12*ramp((level-69)/11)
+    local motion=pace=="sprint" and 1 or pace=="move" and 0.55*ramp(speed/260) or 0
+    -- Brief speed dips on a turn should not pull the eye into the collar.
+    if pace=="sprint" then b.lastRun=now
+    elseif b.lastRun and now-b.lastRun<0.12 then motion=1 end
+    local wanted=math.floor(reach*motion*ramp((down-35)/23)+0.5)
+    local step=math.max(1,math.floor(dt*(wanted>old and 240 or 150)+0.5))
+    local advance=down<=35 and 0 or old+math.max(-step,math.min(step,wanted-old))
+    b.last,b.previous=now,old
+    if advance<old then first.strideUntil=now+0.20 end
+    first.advance=advance
+    if advance~=old then nextScan=0 end
+end
+
+local function bodyClearance(b,ahead,side,height,now)
+    local length=system.CoreModule.OriginCameraBoneInfo.SpringArmLength
+    local settling=now<(first.strideUntil or 0)
+    local limit=settling and 64 or math.min(64,32+(first.advance or 0))
+    if not finite(length) or math.abs(length-1)>0.5 or
+       not finite(ahead) or not finite(side) or not finite(height) or
+       ahead<8 or ahead>limit or math.abs(side)>16 or height< -20 or height>108 then
+        b.probe,b.gap=nil,nil
+        return false,"outside"
+    end
+    -- The eye we can measure is from the preceding camera update. Testing
+    -- it against the new request used to blank the torso on acceleration.
+    local previous=math.min(b.previous or 0,first.advance or 0)
+    local behind=previous>0 and ahead<previous+12
+    if not behind then learnEye(b,b.pace,height,now) else b.probe=nil end
+    local ref=b.levels[b.pace] or b.anchor
+    if not ref then return false,"learning" end
+    local error=math.abs(height-ref)
+    if not behind and error<=(first.downView and eyeBand or 21) then
+        b.gap=nil;return true,"ready"
+    end
+    -- Bridge one or two noisy samples only for an already visible body.
+    -- Invalid arm, geometry, camera and ownership always fail immediately.
+    if first.downView and error<=27 and ahead>=14 then
+        b.gap=b.gap or now
+        if now-b.gap<0.13 then return true,"settling" end
+    end
+    return false,behind and "forward" or "height"
+end
+local function lookingDown()
+    if allowFirst~=2 or first.rider or not first.owner then return false end
+    local ok,clear=pcall(function()
+        local manager=pc.PlayerCameraManager
+        local rot=manager:GetCameraRotation()
+        if not finite(rot.Pitch) or not finite(rot.Yaw) then return false end
+        local pitch=(rot.Pitch+180)%360-180
+        if math.abs(pitch)>91 then return false end
+        local down=math.max(-89,math.min(89,math.floor(0.5-pitch)))
+        if not first.down or math.abs(down-first.down)>=2 or (down==0 and first.down~=0) then
+            first.down=down;nextScan=0
+        end
+        -- A one-unit arm alone did not mean the eye was in front of the
+        -- character in V6.7.1. Keep the torso hidden during blends and
+        -- camera obstruction, even when entering while looking down.
+        if target~=1 then return false end
+        local pos=pc.Pawn:K2_GetActorLocation()
+        local eye=manager:GetCameraLocation()
+        local dx,dy=eye.X-pos.X,eye.Y-pos.Y
+        local yaw=math.rad(rot.Yaw)
+        local b=first.body
+        local v=pc.Pawn:GetVelocity()
+        local speed=math.sqrt(v.X*v.X+v.Y*v.Y)
+        if not finite(speed) then b.probe=nil;return false end
+        local now=os.clock()
+        followStride(b,speed,now)
+        local ahead=dx*math.cos(yaw)+dy*math.sin(yaw)
+        local side=dy*math.cos(yaw)-dx*math.sin(yaw)
+        local height=eye.Z-pos.Z
+        local safe,reason=bodyClearance(b,ahead,side,height,now)
+        if down<(first.downView and 48 or 58) then b.gap=nil;return false end
+        if safe~=first.clear then
+            log(("body clearance=%s forward=%.1f side=%.1f height=%.1f down=%d pace=%s reason=%s"):format(
+                tostring(safe),ahead,side,height,down,b.pace,reason))
+            first.clear=safe
+        end
+        return safe
+    end)
+    return ok and clear==true
+end
+-- Only use the name of the already validated, locally owned component.
+-- In 6.7, looking down probed optional mesh assets across different component
+-- classes. Native faults in those lookups cannot be caught by Lua pcall.
+local function bodyPart(mesh)
+    local ok,label=pcall(function() return mesh:GetFName():ToString() end)
+    if not ok or type(label)~="string" or #label>96 then return false,"unknown" end
+    local name=label:lower()
+    if not name:match("^[%w_]+$") then return false,"unknown" end
+    for _,token in ipairs({"head","face","hair","brow","lash","eye","helmet","hat","mask","bangs","neck","wig"}) do
+        if name:find(token,1,true) then return false,name end
+    end
+    -- CharacterMesh0 is the conventional main mesh. Keep anonymous numbered
+    -- pieces hidden since they can also be hair, an accessory or a face.
+    local stem=name:gsub("_",""):gsub("%d+$","")
+    if stem=="charactermesh" or stem=="mainbody" or stem=="mainbodymesh" then return true,name end
+    for word in name:gmatch("[a-z]+") do
+        local part=word:gsub("mesh$","")
+        if part=="body" or part=="lowerbody" or part=="leg" or part=="legs" or
+           part=="pants" or part=="shorts" or part=="skirt" or part=="feet" or
+           part=="boots" or part=="shoes" then return true,name end
+    end
+    return false,name
+end
+local function hideLocalMeshes()
+    local previous=first.downView
+    first.downView=lookingDown()
+    local labels
+    if first.downView and not previous then
+        log("body view checking local components")
+        labels={}
+    elseif previous and not first.downView then
+        log("body view hidden")
+    end
+    local kept,covered,shadows=0,0,0
+    local class=StaticFindObject("/Script/Engine.MeshComponent")
+    if not valid(class) then return 0 end
+    local direct=first.route.mode=="pawn"
+    local count=0
+    for _,item in pairs(pc.Pawn:K2_GetComponentsByClass(class) or {}) do
+        local mesh=value(item)
+        local owner=valid(mesh) and mesh:GetOwner()
+        if owner and valid(owner) and owner:GetAddress()==first.owner then
+            -- OwnerNoSee depends on the view actor. On a camera proxy, use the
+            -- mesh's in-game flag locally without propagating it to children.
+            local id=mesh:GetAddress()
+            local property=direct and "bOwnerNoSee" or "bHiddenInGame"
+            local show=false
+            if first.downView and (first.changed[id] or mesh[property]==false) then
+                local match,label=bodyPart(mesh)
+                show=match
+                if labels and #labels<16 then labels[#labels+1]=(match and "+" or "-")..label end
+            end
+            if show then
+                -- Never reveal a mesh hidden by the game or another mod.
+                local entry=first.changed[id]
+                if entry then assert(restoreOne(id,entry),"body visibility unavailable") end
+                if mesh[property]==false then kept=kept+1 end
+            else
+                if mesh[property]==false then
+                    local entry=first.changed[id] or {mesh=mesh,owner=first.owner,direct=direct}
+                    first.changed[id]=entry
+                    if not pcall(keepShadow,mesh,entry) then once("first-person hidden shadow unavailable") end
+                    if direct then mesh:SetOwnerNoSee(true) else mesh:SetHiddenInGame(true,false) end
+                end
+                if mesh[property]~=true then error("missing visibility flag "..property) end
+                if first.changed[id] and first.changed[id].shadow then shadows=shadows+1 end
+                covered=covered+1
+            end
+            count=count+1
+        end
+    end
+    if labels then
+        log(("body view visible=%d covered=%d components=%s"):format(kept,covered,table.concat(labels,",")))
+    end
+    return count,shadows
+end
+local function enterFirst(now)
+    if first.pending or next(first.changed) or profile=="unknown" or (riding and flight.active) then return end
+    local ok,route,why=pcall(viewInfo)
+    if not ok or not route then
+        once("first-person skipped: "..tostring(ok and why or route));return
+    end
+    first.pending={route=route,deadline=now+1.5,retry=now,rider=riding}
+end
+local function armReading()
+    local ok,n=pcall(function() return system.CoreModule.OriginCameraBoneInfo.SpringArmLength end)
+    if ok and finite(n) then return n end
+end
+local function mountReady(route)
+    local distance=armReading()
+    if route.mode~="proxy" or classLabel(pc:GetViewTarget())~="SPCameraManagerProxyActor" or
+       classLabel(pc.PlayerCameraManager)~="SPPlayerCameraManager" or
+       not distance or math.abs(distance-200)>15 then return false,"waiting for mounted camera" end
+    local p=pc.Pawn:K2_GetActorLocation()
+    local c=pc.PlayerCameraManager:GetCameraLocation()
+    local r=math.sqrt((p.X-c.X)^2+(p.Y-c.Y)^2+(p.Z-c.Z)^2)
+    return finite(r) and r>=90 and r<=360,"mount range="..tostring(math.floor(r))
+end
+local function tryCloseView(now)
+    local req=first.pending
+    if not req or now<req.retry then return end
+    if target~=(riding and 200 or 40) or (riding and ride.first or allowFirst)==0 or
+       (req.rider or false)~=riding or blocked() then
+        if req.landing and riding then target=ride.zoom;nextScan=0 end
+        first.pending=nil;return
+    end
+    local route,why=viewInfo()
+    if not route or route.id~=req.route.id or route.manager~=req.route.manager or route.mode~=req.route.mode then
+        if req.landing and riding then target=ride.zoom;nextScan=0 end
+        first.pending=nil;log("first-person canceled: "..(why or "view changed"));return
+    end
+    local close,detail=(riding and mountReady or closeView)(route,req.transfer)
+    if not close then
+        if now<req.deadline then req.retry=now+0.08;return end
+        first.pending=nil
+        -- A stationary inspection view can outlast the initial entry window.
+        -- Keep the request on the same actor until a verified close view returns.
+        local arm=armReading()
+        if not riding and profile=="foot" and route.mode=="proxy" and arm and math.abs(arm-150)<4 then
+            first.resume={id=pawnId,route=route,retry=now+0.25}
+            log("first-person waiting for close view "..detail)
+            return
+        end
+        log("first-person skipped: outside close view "..detail)
+        if riding then target=ride.zoom;nextScan=0 end
+        return
+    end
+    first.pending=nil
+    first.owner,first.route,first.rider=pawnId,route,riding
+    first.body={levels={}}
+    first.entered=now;first.refresh=now+0.5;first.auto=req.auto
+    if riding then
+        first.down,first.rear,first.aimAt=0,0,0
+        -- The controlled pawn is the mount. Never hide its meshes or search for a rider.
+        log(("mount first-person trial forward=60 lift=%d %s"):format(15+ride.lift*20,detail))
+    else
+        local hidden,count,shadows=pcall(hideLocalMeshes)
+        if not hidden or count==0 then
+            leaveFirst(now,"mesh check failed "..tostring(count));return
+        end
+        log(("first-person enter arm=1 meshes=%d route=%s shadows=%d switch=%s %s"):format(
+            count,route.mode,shadows,tostring(req.transfer==true),detail))
+    end
+    target=1;nextScan=0;settle=now+0.35;followup=now+1.25
+end
+-- If the outgoing local pawn still exists, undo our two view offsets
+-- before dropping its camera component. Do not retain it across the swap.
+local function restoreViewOffsets()
+    if not valid(proxy) or not valid(explore) then return end
+    local owner=proxy:GetOwner()
+    if not valid(owner) or owner:GetAddress()~=first.owner then return end
+    local expected=explore:GetAddress()
+    local function restore(items)
+        if not items or #items>256 then return end
+        items:ForEach(function(_,v)
+            local item=value(v)
+            local prop,data=item:GetPropertyAddress(),item:GetStructAddress()
+            if prop and data and prop~=0 and data~=0 then
+                -- -1 is restore-only. It cannot change zoom, flags or curves.
+                assert(check(prop,data,expected,ride.zoom,0,-1,0,0,0,0,0,0,0,-1,-1,-1,-1,0,-1,-1))
+            end
+        end)
+    end
+    restore(proxy.CameraEntryPointData.EPConfigs)
+    restore(proxy.EntryPointConfigMap)
+    if valid(system) then restore(system.EntryPointConfigMap) end
+end
+local function guardFirst(now)
+    if not valid(pc) or pc.bCinematicMode==true then first.resume=nil;flight.resume=nil end
+    if not first.owner then
+        if next(first.changed) and now>=first.retry then restoreMeshes(now) end
+        return
+    end
+    if not ready or not valid(pc) or pc.bCinematicMode==true then leaveFirst(now,"camera unavailable");return end
+    if not valid(pc.Pawn) or pc.Pawn:GetAddress()~=first.owner then
+        flight.resume=nil
+        if (first.rider or allowFirst==2) and not pcall(restoreViewOffsets) then once("view offset cleanup deferred") end
+        pauseFoot(now,true);return
+    end
+    local view=pc:GetViewTarget()
+    if (valid(view) and view:GetAddress() or 0)~=first.route.id then leaveFirst(now,"view changed");return end
+    if not first.rider and allowFirst==2 and now>=(first.nextPitch or 0) then
+        first.nextPitch=now+0.05
+        if lookingDown()~=first.downView then first.refresh=0 end
+    end
+    if now>=first.refresh then
+        first.refresh=now+0.5
+        local route,why=viewInfo()
+        if not route or route.manager~=first.route.manager then leaveFirst(now,why or "manager changed");return end
+        if not first.rider and hideLocalMeshes()==0 then leaveFirst(now,"no local mesh") end
+    end
+end
+-- Traverse a bounded ladder in either direction, including off-grid
+-- positions left by a sensitivity change. Normal is the original V5 scale.
+local function step(z,dir,level)
+    local unit=({10,20,40})[level]
+    if z>200 or (z==200 and dir>0) then unit=unit*2 end
+    local offset=(z-200)/unit
+    local index=dir>0 and math.floor(offset)+1 or math.ceil(offset)-1
+    return math.max(40,math.min(800,200+index*unit))
+end
+local function redraw(save,reset)
+    local reply=message(reset and 5 or save and 3 or 2)
+    open=reply=="visible" or reply=="unsaved"
+    if not open then mouse=false;once("menu could not display, check focus and borderless mode")
+    elseif reply=="unsaved" then once("menu preferences could not be saved") end
+    return reply=="visible"
+end
+local function closePanel()
+    mouse=false
+    if open then message(1);open=false;log("menu closed") end
+end
+local function mountInput(now,direction)
+    local reset=selected==7 and direction>0
+    if reset or selected==2 or (selected==5 and direction<0) then flight.resume=nil end
+    local prev=target
+    if selected==1 then
+        ride.maximum=math.max(200,step(ride.maximum,direction,2))
+        ride.zoom=math.min(ride.zoom,ride.maximum)
+        if riding then target=math.min(target,ride.maximum) end
+    elseif selected==2 then
+        ride.zoom=math.max(200,math.min(ride.maximum,step(ride.zoom,direction,2)))
+        if riding then leaveFirst(now,"mount zoom");target=ride.zoom end
+    elseif selected==3 then ride.step=math.max(1,math.min(3,ride.step+direction))
+    elseif selected==4 then ride.shoulder=direction>0 and 1 or 0
+    elseif selected==5 then
+        ride.first=direction>0 and 1 or 0
+        if riding and ride.first==0 then leaveFirst(now,"mount option off") end
+    elseif selected==6 then
+        ride.lift=math.max(1,math.min(3,ride.lift+direction))
+        if first.rider then first.entered=now;first.unsafe=nil end
+    elseif reset then
+        ride={maximum=800,zoom=480,step=2,shoulder=0,first=0,lift=3}
+        if riding then leaveFirst(now,"mount reset");target=ride.zoom end
+    else return end
+    if riding and (prev~=target or selected==4 or selected==6 or reset) then
+        nextScan=0;settle=now+0.35;followup=now+1.25
+    end
+    if redraw(true) then
+        log(("mount preferences maximum=%d zoom=%d sensitivity=%d shoulder=%d firstPerson=%d height=%d"):format(
+            ride.maximum,ride.zoom,ride.step,ride.shoulder,ride.first,ride.lift))
+    end
+end
+-- Keep the combat selection separate from both exploration and mount zoom.
+-- The game can change its field of view independently of arm length.
+local function combatInput(direction)
+    if selected==1 then
+        battle.maximum=math.max(180,step(battle.maximum,direction,2))
+        battle.start=math.min(battle.start,battle.maximum)
+        battle.zoom=math.min(battle.zoom,battle.maximum)
+    elseif selected==2 then
+        battle.start=math.max(180,math.min(battle.maximum,step(battle.start,direction,2)))
+        battle.zoom=battle.start
+    elseif selected==3 then battle.step=math.max(1,math.min(3,battle.step+direction))
+    elseif selected==4 then battle.enabled=direction>0 and 1 or 0
+    elseif selected==5 and direction>0 then
+        battle.maximum,battle.start,battle.zoom,battle.step,battle.enabled=800,420,420,2,1
+    else return end
+    if battle.state>0 and battle.state~=2 then
+        battle.state=1;battle.stable=nil;nextScan=0
+    end
+    if redraw(true) then
+        log(("combat preferences maximum=%d startup=%d sensitivity=%d enabled=%d"):format(
+            battle.maximum,battle.start,battle.step,battle.enabled))
+    end
+end
+local function battleTarget()
+    if battle.enabled==1 and battle.state>0 and battle.state~=2 and profile=="foot" and not riding
+        and not first.owner and pc.bCinematicMode~=true then return battle.zoom end
+    return 0
+end
+local function battleState(state,reason)
+    if state==battle.state then return end
+    local prev=battle.state
+    battle.state=state
+    if state<=2 then battle.compressed=nil end
+    if state~=4 then battle.stable=nil end
+    if state<=2 or prev<=2 then nextScan=0 end
+    if state<=2 or prev<=2 then settle=0.3+os.clock();followup=1.2+os.clock() end
+    if open then redraw(false) end
+    log(("combat %s selected=%d requested=%d"):format(reason,battle.zoom,battleTarget()))
+end
+local function endBattle()
+    battle.pending,battle.checkAt,battle.stable,battle.route=nil,nil,nil,nil
+    battle.swap,battle.outside,battle.shoulderSince=nil,nil,nil
+    if battle.state>0 then battle.lastEnd=os.clock() end
+    battleState(0,"end")
+end
+local function suspendBattle()
+    battle.pending,battle.stable=nil,nil
+    if battle.state>0 then battleState(2,"paused for game camera") end
+end
+-- An actor change releases the old camera, not the user's combat selection.
+-- Do not keep references to a departed character or accept wheel input
+-- until either a settled combat view or a real exploration view returns.
+local function swapBattle(now)
+    if battle.state==0 and not battle.pending then return end
+    battle.route,battle.pending,battle.checkAt=nil,nil,nil
+    battle.swap,battle.outside,battle.shoulderSince=now,nil,nil
+    battleState(2,"character switch")
+    log(("combat switch holding selected=%d exploration=%d"):format(battle.zoom,target))
+end
+-- Only correct the two inputs to the spring calculation. Collision,
+-- view rotation, vertical framing and FOV remain under game control.
+local function alignBone(bone,distance,side)
+    local offset=bone.SocketOffset
+    if math.abs(offset.Y-side)>0.01 then offset.Y=side end
+    if math.abs(bone.SpringArmLength-distance)>0.01 then bone.SpringArmLength=distance end
+    return math.abs(bone.SpringArmLength-distance)<0.02 and math.abs(bone.SocketOffset.Y-side)<0.02
+end
+local function battleView(pawn)
+    local manager=pc.PlayerCameraManager
+    if not valid(manager) or not valid(system) then return end
+    local bone=system.CoreModule.OriginCameraBoneInfo
+    if not bone or not bone.SocketOffset then return end
+    local fov,armLength=manager:GetFOVAngle(),bone.SpringArmLength
+    local y,z=bone.SocketOffset.Y,bone.SocketOffset.Z
+    if not finite(fov) or not finite(armLength) or not finite(y) or not finite(z) then return end
+    local geometry=math.abs(y)<=3 and z>=34 and z<=46
+    if not geometry and battle.state==0 then return end
+    local route=viewInfo()
+    if not route or classLabel(manager)~="SPPlayerCameraManager" then return end
+    local proxyView=route.mode=="proxy" and classLabel(pc:GetViewTarget())=="SPCameraManagerProxyActor"
+    if not proxyView and route.mode~="pawn" then return end
+    if not geometry then
+        -- The second character held a 200/75 shoulder view between the
+        -- handoff and Ultimate. Do not treat every shoulder shot as combat.
+        if battle.swap and proxyView and math.abs(fov-80)<1 and math.abs(z+10)<1 and
+           finite(bone.SocketOffset.X) and math.abs(bone.SocketOffset.X)<1 and
+           ((math.abs(armLength-200)<2 and math.abs(y-75)<2) or
+            (battle.shoulderSince and math.abs(armLength-battle.zoom)<2 and math.abs(y)<2)) then
+            local p,c=pawn:K2_GetActorLocation(),manager:GetCameraLocation()
+            local range=math.sqrt((p.X-c.X)^2+(p.Y-c.Y)^2+(p.Z-c.Z)^2)
+            if finite(range) and range>=armLength*0.8 and range<=armLength*1.25 then
+                return "switch",armLength,range,route
+            end
+            return
+        end
+        -- An Ultimate can switch view actors, cross Z=0 and pass through
+        -- 80 degrees several times. Release the wheel only on a recognizable
+        -- exploration shot, including the 60 degree near stop.
+        local selected=math.abs(armLength-target)<16 and math.abs(y-lateral(target))<=5
+        local stock=math.abs(armLength-220)<5 and math.abs(fov-90)<1 and math.abs(y-70)<3
+        if z<=(battle.swap and -5 or -10) and fov>=50 and (selected or stock) then return "outside" end
+        return
+    end
+    if not proxyView then return end
+    if armLength<140 or armLength>850 or math.abs(fov-80)>2 then return end
+    local pos,eye=pawn:K2_GetActorLocation(),manager:GetCameraLocation()
+    local dx,dy,dz=pos.X-eye.X,pos.Y-eye.Y,pos.Z-eye.Z
+    local range=math.sqrt(dx*dx+dy*dy+dz*dz)
+    if not finite(range) or range<120 then return end
+    -- The recorded close-up regained its normal FOV while still converging
+    -- on the action. Wait for range as well before reapplying a selection.
+    if battle.state==2 and range<armLength*0.8 then return end
+    return "fight",armLength,range,route
+end
+local function watchBattle(now,pawn,scroll)
+    if profile~="foot" or riding then return end
+    if pc.bCinematicMode==true then
+        battle.outside,battle.shoulderSince=nil,nil
+        suspendBattle();return
+    end
+    if not scroll and not battle.shoulderSince and battle.checkAt and now<battle.checkAt then return end
+    battle.checkAt=now+0.1
+    local ok,mode,length,range,route=pcall(battleView,pawn)
+    if mode~="outside" then battle.outside=nil end
+    if mode~="switch" then battle.shoulderSince=nil end
+    if battle.swap and now-battle.swap>15 and not battle.pending then
+        log("combat switch timed out")
+        endBattle();return
+    end
+    if not ok or not mode then suspendBattle();return end
+    if mode=="outside" then
+        if battle.swap then
+            suspendBattle()
+            battle.outside=battle.outside or now
+            if now-battle.outside<0.3 then return end
+        end
+        endBattle();return
+    end
+    if battle.route and (route.manager~=battle.route.manager or route.id~=battle.route.id) then
+        battle.shoulderSince=nil
+        suspendBattle()
+    end
+    battle.route=route
+    if mode=="switch" then
+        suspendBattle()
+        battle.shoulderSince=battle.shoulderSince or now
+        if battle.enabled==1 and now-battle.shoulderSince>=0.5 then
+            local wrote,verified=pcall(function()
+                return alignBone(system.CoreModule.OriginCameraBoneInfo,battle.zoom,0)
+            end)
+            once("combat switch shoulder correction readback="..tostring(wrote and verified))
+        end
+        return
+    end
+    if battle.state==0 or battle.state==2 then
+        if not battle.pending or now-battle.lastMatch>0.65 then battle.pending=now end
+        battle.lastMatch=now
+        -- A close-up can briefly look normal for up to four tenths of a
+        -- second between cuts. Ordinary combat entry remains responsive.
+        -- V6.7.1 also resumed for 210-312 ms between non-Ultimate
+        -- shots. Give those the same settling time as the narrow cuts.
+        local grace=battle.state==2 and 0.5 or 0.09
+        if now-battle.pending<grace then return end
+        battle.pending,battle.swap=nil,nil
+        if first.owner or first.pending then pauseFoot(now,false) end
+        battleState(1,battle.state==2 and "resumed" or "start")
+        return
+    end
+    if battle.enabled~=1 then return end
+    -- At 11:06:44 the arm was 800 while the camera was 254 away.
+    -- Do not push through collision, or treat a close shot as wheel input.
+    -- Record each mismatch once and distinguish it from a stock preset.
+    local compressed=math.abs(length-battle.zoom)<=5 and range<length*0.68
+    if compressed and not battle.compressed then
+        battle.compressed=now
+        log(("combat close view selected=%d arm=%.1f range=%.1f"):format(battle.zoom,length,range))
+    elseif battle.compressed and not compressed then
+        log(("combat close view ended seconds=%.2f arm=%.1f range=%.1f"):format(
+            now-battle.compressed,length,range))
+        battle.compressed=nil
+    end
+    -- A config write alone is not evidence that the game used the value.
+    if math.abs(length-battle.zoom)<=5 and math.abs(range-length)<=math.max(55,length*0.18) then
+        if not battle.stable then battle.stable=now end
+        if now-battle.stable>=0.2 then battleState(4,"zoom confirmed") end
+    else
+        battle.stable=nil
+        battleState(3,"waiting for zoom")
+    end
+end
+local function battleWheel(now,n)
+    if battleTarget()==0 then return end
+    local prior=battle.zoom
+    local ticks=math.min(12,math.max(1,math.floor(math.abs(n)+0.5)))
+    for _=1,ticks do
+        battle.zoom=math.max(180,math.min(battle.maximum,step(battle.zoom,n>0 and -1 or 1,battle.step)))
+    end
+    if prior~=battle.zoom then
+        nextScan=0;battle.stable=nil;settle=now+0.35;followup=now+1.25
+        if battle.state==3 then
+            if open then redraw(false) end
+        else battleState(3,"checking zoom") end
+        log(("combat wheel selected=%d"):format(battle.zoom))
+    end
+end
+local function switchTab(page)
+    tab=page;selected=1;redraw(false)
+    log(page==2 and "menu tab combat" or page==1 and "menu tab mount" or "menu tab on foot")
+end
+-- Some builds can expose a real boom through the local calculation unit.
+-- Reacquire the object for every edit, including release. Never move an
+-- actor, change collision or carry a component reference between frames.
+local function localSpring(unit)
+    local c=unit.CurrentSpringArm
+    if not valid(c) then return end
+    local typ=StaticFindObject("/Script/Engine.SpringArmComponent")
+    if not valid(typ) or not c:IsA(typ) or not c:IsActive() then return end
+    local owner=c:GetOwner()
+    local view=pc:GetViewTarget()
+    if not valid(owner) or not valid(view) or classLabel(view)~="SPCameraManagerProxyActor" or
+       not valid(pc.Pawn) or pc.Pawn:GetAddress()~=pawnId or not pc:IsLocalController() or
+       not pc.Pawn:IsLocallyControlled() then return end
+    local id=owner:GetAddress()
+    if id~=pawnId and id~=view:GetAddress() then return end
+    return c
+end
+local function releaseSpring()
+    local edit=flight.component
+    if not edit then return true end
+    local ok,done=pcall(function()
+        if not valid(system) or edit.pawn~=pawnId then return false end
+        local unit=system.CoreModule.SpringArmCalculationUnit
+        if not valid(unit) or unit:GetAddress()~=edit.unit then return false end
+        local c=localSpring(unit)
+        if not c or c:GetAddress()~=edit.id then return false end
+        if c.TargetArmLength~=edit.last then return true end
+        c.TargetArmLength=edit.original
+        return math.abs(c.TargetArmLength-edit.original)<0.02
+    end)
+    flight.component=nil
+    if not ok or not done then
+        live.reason="spring component changed"
+        once("flight spring release unavailable")
+        return false
+    end
+    log("flight spring component released")
+    return true
+end
+-- Register the current asset, component and system as weak UObject
+-- identities. A scan is allowed to switch owners. A click between a
+-- switch and its first complete scan must wait for the new camera.
+local lastAudit
+local function ownerKey()
+    local asset=proxy.CameraEntryPointData
+    if not valid(asset) then return end
+    return table.concat({pawnId,proxy:GetAddress(),asset:GetAddress(),system:GetAddress()},"/")
+end
+local function registerOwners(operation)
+    local asset=proxy.CameraEntryPointData
+    if not valid(asset) then return end
+    return inspect(operation,asset:GetAddress(),proxy:GetAddress(),system:GetAddress())
+end
+local function rememberProfile(total,movement,audit)
+    live.owner,live.count=nil,nil
+    if not audit or movement~=0 then live.reason="partial scan";return end
+    if profile~="foot" and profile~="mount" then return end
+    live.owner,live.count=ownerKey(),total
+end
+local function restoreStock(returning)
+    if live.reason then return "restart "..live.reason end
+    if not ready or battle.state~=0 or battle.pending or first.owner or first.pending or next(first.changed) or
+       (not returning and (not live.owner or target<40 or (profile~="foot" and profile~="mount"))) then
+        return "restart return to third person"
+    end
+    local route=viewInfo()
+    if not route or route.mode~="proxy" or classLabel(pc.PlayerCameraManager)~="SPPlayerCameraManager" or
+       classLabel(pc:GetViewTarget())~="SPCameraManagerProxyActor" or
+       not pc:IsLocalController() or not pc.Pawn:IsLocallyControlled() then return "restart unexpected view" end
+    local owner=ownerKey()
+    if not owner or (not returning and live.owner~=owner) then return "restart camera owner changed" end
+    local args={}
+    local function collect(owner,key,scope)
+        local records=owner[key]
+        assert(records and #records<=87)
+        records:ForEach(function(_,v)
+            local item=value(v)
+            local prop,data=item:GetPropertyAddress(),item:GetStructAddress()
+            assert(prop and data and prop~=0 and data~=0 and #args<87*3)
+            args[#args+1]=scope
+            args[#args+1]=prop
+            args[#args+1]=data
+        end)
+    end
+    collect(proxy.CameraEntryPointData,"EPConfigs",1)
+    collect(proxy,"EntryPointConfigMap",2)
+    collect(system,"EntryPointConfigMap",4)
+    local count=#args//3
+    if (count~=67 and count~=85 and count~=87) or (not returning and count~=live.count) then
+        return "restart incomplete camera set"
+    end
+    if ownerKey()~=owner or registerOwners(11)~="owners" then return "restart unavailable owners" end
+    return inspect(returning and 10 or 7,table.unpack(args))
+end
+-- While Off, old inactive presets can still be resident in memory. Only
+-- revisit on a newly active local owner. Never apply the mod or dereference
+-- an old destination here. A clean character has no matching edits.
+local function releaseReturning()
+    local owner=ownerKey()
+    if not owner or live.released==owner then return end
+    ready=true
+    local ok,result=pcall(restoreStock,true)
+    ready=false
+    if not ok or type(result)~="string" then result="restart verification unavailable" end
+    if result=="unchanged" or result:match("^restored ") then
+        live.released=owner
+        if result~="unchanged" then
+            live.deferred=result:find("deferred=",1,true)~=nil
+            log("live off returning "..result)
+        end
+    elseif result~="restart unexpected view" then
+        once("live off returning "..result)
+    end
+end
+local function switchLive(now)
+    if enabled==active or baseline then return end
+    if enabled==0 then
+        releaseSpring()
+        local ok,result=pcall(restoreStock)
+        if not ok or type(result)~="string" then result="restart verification unavailable" end
+        log("live off "..result)
+        if not result:match("^restored ") then return end
+        live={deferred=result:find("deferred=",1,true)~=nil,released=live.owner}
+        first.resume=nil
+        flight.active,flight.scoped,flight.confirmed=false,false,false
+        flight.route,flight.resume,flight.stall,flight.owner=nil,nil,nil,nil
+    else
+        if not valid(pc.Pawn) or flag(function() return pc:IsLocalController() end)~=true or
+           flag(function() return pc.Pawn:IsLocallyControlled() end)~=true then
+            log("live on restart local player unavailable");return
+        end
+        live={}
+        log("live on target="..target)
+    end
+    active,ready=enabled,false
+    lastAudit=nil;lastSummary=false
+    proxy,pawnId,arm,camera=nil,nil,nil,nil
+    profile="unknown"
+    nextScan,nextSample,settle,followup=0,0,now+0.35,now+1.25
+end
+local function menuInput(now)
+    if not panel then return end
+    if pc.bCinematicMode==true then closePanel();return end
+    if not homeKey then homeKey={KeyName=FName("Home")} end
+    if pc:WasInputKeyJustPressed(homeKey) then
+        if open then closePanel()
+        else
+            tab=active==0 and 0 or battle.state>0 and 2 or riding and 1 or 0
+            selected=active==1 and 1 or 4
+            redraw(false)
+            if open then log("menu opened") end
+        end
+        return
+    end
+    if not open then return end
+    local status=message(4)
+    if not status or status=="hidden" then closePanel();return end
+    if status=="moved" or status=="move failed" then
+        log(status=="moved" and "menu position saved" or "menu position save failed")
+        return
+    end
+    local row,action=status:match("^click (%d+) (%-?[01])$")
+    local cursor=status=="mouse" or row~=nil
+    if cursor~=mouse then
+        mouse=cursor
+        log(mouse and "menu mouse on" or "menu mouse off")
+    end
+    -- Showing the game cursor must not dismiss the panel. Ignore keyboard
+    -- changes during other cursor-driven UI, but allow Home to close it.
+    if not row and (mouse or pc.bShowMouseCursor==true) then return end
+    if not arrows then
+        arrows={}
+        for _,k in ipairs({"Up","Down","Left","Right","PageUp","PageDown"}) do arrows[k]={KeyName=FName(k)} end
+    end
+    if row=="8" or row=="9" or row=="10" then switchTab(tonumber(row)-8);return end
+    if not row and pc:WasInputKeyJustPressed(arrows.PageUp) then switchTab((tab+2)%3);return end
+    if not row and pc:WasInputKeyJustPressed(arrows.PageDown) then switchTab((tab+1)%3);return end
+    local rows=tab==2 and 5 or 7
+    if row then
+        if tonumber(row)<1 or tonumber(row)>rows then return end
+        selected=tonumber(row)
+        log(("menu click row=%d change=%s"):format(selected,action))
+        if action=="0" then redraw(false);return end
+    elseif pc:WasInputKeyJustPressed(arrows.Up) then
+        selected=(selected-2)%rows+1;redraw(false);return
+    elseif pc:WasInputKeyJustPressed(arrows.Down) then
+        selected=selected%rows+1;redraw(false);return
+    end
+    local direction=tonumber(action) or pc:WasInputKeyJustPressed(arrows.Left) and -1 or
+        pc:WasInputKeyJustPressed(arrows.Right) and 1 or 0
+    if direction==0 then return end
+    if tab==2 then combatInput(direction);return end
+    if tab==1 then mountInput(now,direction);return end
+    local oldTarget,oldStart,oldStep,oldEnable,oldMax=target,initial,sensitivity,enabled,maximum
+    local oldFirst,oldShoulder=allowFirst,shoulder
+    local reset=selected==7 and direction>0
+    if selected==1 then
+        maximum=step(maximum,direction,2)
+        initial=math.min(initial,maximum)
+        if riding then footZoom=math.min(footZoom,maximum) else target=math.min(target,maximum) end
+    elseif selected==2 then initial=math.min(maximum,step(initial,direction,2))
+    elseif selected==3 then sensitivity=math.max(1,math.min(3,sensitivity+direction))
+    elseif selected==4 then enabled=direction>0 and 1 or 0
+    elseif selected==5 then
+        allowFirst=math.max(0,math.min(2,allowFirst+direction))
+        if first.owner and not first.rider then
+            first.refresh,first.nextPitch,first.down,first.clear=0,0,nil,nil
+            first.body={levels={}}
+            if (first.advance or 0)>0 then first.strideUntil=now+0.20 end
+            first.advance=nil
+            nextScan=0
+        end
+        if allowFirst==0 then
+            first.resume=nil
+            if not riding then leaveFirst(now,"option off") end
+        end
+    elseif selected==6 then shoulder=direction>0 and 1 or 0
+    elseif reset then
+        first.resume=nil
+        if riding then footZoom=800 else leaveFirst(now,"reset");target=800 end
+        initial,sensitivity,enabled,maximum,allowFirst,shoulder=800,2,1,800,0,0
+    end
+    if selected==4 or reset then switchLive(now) end
+    if target~=oldTarget or oldShoulder~=shoulder then
+        nextScan=0;settle=now+0.35;followup=now+1.25
+        log(("menu target=%d lateral=%d"):format(target,lateral(target)))
+    end
+    local save=maximum~=oldMax or initial~=oldStart or sensitivity~=oldStep or enabled~=oldEnable or
+        allowFirst~=oldFirst or oldShoulder~=shoulder or reset
+    if redraw(save,reset) and save then
+        log(("preferences startup=%d sensitivity=%d nextLaunch=%d maximum=%d firstPerson=%d shoulder=%d"):format(initial,sensitivity,enabled,maximum,allowFirst,shoulder))
+    end
+end
+local function wheel(now,n)
     if n==0 or blocked() then return end
+    if battle.state>0 or battle.pending then battleWheel(now,n);return end
+    if riding then flight.resume=nil else first.resume=nil end
+    local near=riding and 200 or 40
+    local far=riding and ride.maximum or maximum
+    local level=riding and ride.step or sensitivity
+    -- Require a separate wheel event at the closest stop. A fast sweep
+    -- must stop at 40 on foot or 200 on a mount before entering first person.
+    if first.owner then
+        if n<0 then leaveFirst(now,"wheel") end
+        return
+    end
+    if first.pending and n<0 then first.pending=nil;return end
+    if (riding and ride.first or allowFirst)>0 and target==near and n>0 then enterFirst(now);return end
     local ticks=math.min(12,math.max(1,math.floor(math.abs(n)+0.5)))
     local previous=target
     -- Smaller steps up close. The same ladder is traversed in both directions.
     for _=1,ticks do
-        if n>0 then target=math.max(40,target-(target<=200 and 20 or 40))
-        else target=math.min(800,target+(target<200 and 20 or 40)) end
+        target=math.max(near,math.min(far,step(target,n>0 and -1 or 1,level)))
     end
     if previous~=target then
         nextScan=0
@@ -122,10 +1236,60 @@ local function wheel(now)
     end
 end
 
-local function scan(now)
+-- These signatures come from repeated complete scans on the Global client.
+-- Never infer a mount from speed, a low camera, or a combat shot.
+local function syncProfile(now,total,matched,speedOff,presets)
+    local name="unknown"
+    if matched==6 and total==67 and speedOff==4 and presets==12 then name="mount"
+    -- Both on-foot sets have the same six exploration and speed presets.
+    -- The fourth party member reported 87 entries after dismount.
+    elseif matched==6 and (total==85 or total==87) and speedOff==2 and presets==6 then name="foot" end
+    if name~=profile then
+        endBattle()
+        flight.active,flight.resume,flight.since=false,nil,nil
+        flight.route,flight.lastMode=nil,nil
+        flight.stall,flight.field=nil,nil
+        log("camera profile="..name);profile=name
+    end
+    if name=="unknown" then
+        local wasActive=first.owner~=nil
+        if first.resume and first.resume.swap then first.resume=nil end
+        leaveFirst(now,"unrecognized camera")
+        return wasActive
+    end
+    if first.resume and first.resume.swap and now>first.resume.swap then first.resume=nil end
+    if riding==(name=="mount") then
+        if not riding and first.resume and first.resume.swap then
+            retryFoot(now)
+            if first.pending and first.pending.transfer then
+                tryCloseView(now)
+                -- Reapply the one-unit view in this tick on a clean swap.
+                return first.owner~=nil
+            end
+        end
+        return false
+    end
+    if not riding then
+        if first.owner then pauseFoot(now,true) end
+        first.pending=nil
+        if first.resume then first.resume.swap=nil;first.resume.stable=nil end
+        footZoom=math.max(40,target)
+        riding=true;target=ride.zoom
+    else
+        leaveFirst(now,"dismount")
+        riding=false;target=math.min(maximum,footZoom)
+        if first.resume then first.resume.retry=now+0.4;first.resume.stable=nil;first.resume.dismount=true end
+    end
+    settle=now+0.4;followup=now+1.25
+    log(("profile switch riding=%s target=%d resumeFirst=%s"):format(tostring(riding),target,tostring(first.resume~=nil)))
+    if open then switchTab(riding and 1 or 0) end
+    return true
+end
+local function scan(now,repeatPass)
     nextScan=now+0.5
     ready=false
     if not valid(pc) then pc=FindFirstOf("SPPlayerController") end
+    if active==0 and not live.deferred then return end
     if not valid(system) then system=FindFirstOf("SPCameraGameSystem") end
     if not valid(pc) or not valid(system) then return end
     local pawn=pc.Pawn
@@ -145,12 +1309,26 @@ local function scan(now)
         if ok and a and c then arm,camera=a,c; once("active camera boom found") end
     end
     if not valid(proxy) then return end
+    if active==0 then
+        local ok=pcall(releaseReturning)
+        ready=false
+        if not ok then once("live off returning owner unavailable") end
+        return
+    end
     if not valid(explore) then
         explore=StaticFindObject("/Script/SPGameFramework.SPExploreCameraStateEntryPointConfigStruct")
     end
     if not valid(explore) then return end
     local expected=explore:GetAddress()
     if not expected or expected==0 then return end
+    local offset=lateral(target)
+    local body=first.owner and not first.rider and not riding and profile=="foot" and allowFirst==2 and target==1
+    local lift=first.rider and 15+ride.lift*20 or body and bodyLift or 0
+    local advance=body and (first.advance or 0) or (first.rear or 0)
+    local lo,hi,airZoom,airSide=flightSettings()
+    if live.lastPawn~=pawnId then lo,hi,airZoom,airSide=0,0,0,0 end
+    live.lastPawn=pawnId
+    local requested,keys=battleTarget(),0
     local total,matched,pitch,movement=0,0,0,0
     local splits,speedOff,presets=0,0,0
     local function collect(owner,field,where)
@@ -164,7 +1342,9 @@ local function scan(now)
                 local prop,data=item:GetPropertyAddress(),item:GetStructAddress()
                 if not prop or not data or prop==0 or data==0 then return end
                 total=total+1
-                local result=check(prop,data,expected,target)
+                local result=check(prop,data,expected,target,offset,lift,lo,hi,airZoom,airSide,lift>0 and first.down or 0,advance,requested,
+                    flight.motion or -1,flight.angles or -1,flight.absolute or -1,flight.additive or -1,flight.socketModes or 0,
+                    flight.sprintStart or -1,flight.sprintLoop or -1)
                 if not result then
                     stopped=true
                     log("disabled: failed native camera check in "..where)
@@ -180,6 +1360,19 @@ local function scan(now)
                     speedOff=speedOff+1
                     presets=presets+(tonumber(result:match("presets=(%d+)")) or 0)
                     once(where.." "..result)
+                elseif result:find("^battle ") then
+                    if result:find("^battle selected") then keys=keys+1 end
+                    once(where.." "..result)
+                elseif result:find("^flight ") then
+                    once(where.." "..result)
+                    if where=="player" and flight.lastMode=="fast" and flight.scoped then
+                        local preset=result:match("boostPreset=([%d/]+)")
+                        local refresh=result:match("boostRefresh=([%w%-]+)")
+                        if preset and refresh then
+                            local summary=("boost player before=%s requested=%d refresh=%s"):format(preset,airZoom,refresh)
+                            if flight.lastPreset~=summary then log(summary);flight.lastPreset=summary end
+                        end
+                    end
                 elseif result:find("^motion ") then
                     once(result)
                 elseif result:find("^skip ") then
@@ -191,13 +1384,42 @@ local function scan(now)
         end)
         if not ok then once(where.." collection: "..tostring(err)) end
     end
+    local audit=registerOwners(1)=="audit"
+    if not audit then once("camera owner registration unavailable");return end
+    if audit then audit=inspect(3)=="scope" end
     collect(proxy.CameraEntryPointData,"EPConfigs","asset")
+    if audit then
+        local airborne=flight.scoped and flight.route and riding and flight.active and flight.owner==pawnId and
+            profile=="mount" and not first.owner and not blocked() and pc.bCinematicMode~=true
+        audit=inspect(airborne and 8 or 4)=="scope"
+    end
     collect(proxy,"EntryPointConfigMap","player")
+    if audit then audit=inspect(5)=="scope" end
     collect(system,"EntryPointConfigMap","system")
     if stopped then return end
     ready=not stopped and matched>0
-    local summary=("entries=%d centered=%d pitch=%d movement=%d target=%d split=%d speedOff=%d presets=%d"):format(
-        total,matched,pitch,movement,target,splits,speedOff,presets)
+    local changed=syncProfile(now,total,matched,speedOff,presets)
+    if not pcall(rememberProfile,total,movement,audit) then live.reason="owner unavailable" end
+    -- Apply the newly selected zoom in the same game tick, at most once.
+    if changed or (not repeatPass and profile=="mount" and airZoom==0 and flight.low~=nil and
+       (flight.low~=0 or flight.high~=0)) then
+        if repeatPass then ready=false;nextScan=now+0.25;return end
+        return scan(now,true)
+    end
+    if audit and ready then
+        local state=inspect(2)
+        if state then
+            local report="off audit profile="..profile.." "..state
+            if report~=lastAudit then log(report);lastAudit=report end
+        end
+    end
+    if ready and not first.owner then
+        local ok,route,why=pcall(viewInfo)
+        if not ok or not route then once("camera route unavailable: "..tostring(ok and why or route)) end
+    end
+    local summary=("entries=%d centered=%d pitch=%d movement=%d target=%d split=%d speedOff=%d presets=%d lateral=%d"):format(
+        total,matched,pitch,movement,target,splits,speedOff,presets,offset)
+    if requested>0 then summary=summary..(" combatRequest=%d combatRecords=%d"):format(requested,keys) end
     if summary~=lastSummary then log("result "..summary);lastSummary=summary end
 end
 
@@ -211,8 +1433,15 @@ local function opticalState(manager)
     end
     add("fov",function() return manager:GetFOVAngle() end)
     local ok,bone=pcall(function() return system.CoreModule.OriginCameraBoneInfo end)
+    if battle.state>0 then
+        fields[#fields+1]=(" combatSelected=%d combatRequest=%d"):format(battle.zoom,battleTarget())
+    end
     if ok and bone then
         add("arm",function() return bone.SpringArmLength end)
+        if riding or battle.state>0 or (battle.lastEnd and os.clock()-battle.lastEnd<10) then
+            add("socketX",function() return bone.SocketOffset.X end)
+            add("socketZ",function() return bone.SocketOffset.Z end)
+        end
         add("socketY",function() return bone.SocketOffset.Y end)
         add("lagY",function() return bone.RelLocationLagOffset.Y end)
     end
@@ -221,9 +1450,373 @@ end
 
 -- Observe the rendered view via Unreal getters. A pawn-to-camera measurement
 -- includes the camera pivot, collision and lag. Never feed it into wheel state.
+-- Validate ownership and the proxy on the slower sampling path. Takeoff
+-- and landing are wider transitions than the two steady flight views.
+local function watchFlight(now,manager)
+    flight.route=nil
+    if not riding or profile~="mount" or pc.bCinematicMode==true then
+        flight.active,flight.resume,flight.since=false,nil,nil;return
+    end
+    local ok,fov,z,x,actual=pcall(function()
+        local bone=system.CoreModule.OriginCameraBoneInfo
+        return manager:GetFOVAngle(),bone.SocketOffset.Z,bone.SocketOffset.X,bone.SpringArmLength
+    end)
+    if not ok or not finite(fov) or not finite(z) or not finite(x) or not finite(actual) then
+        flight.since=nil;return
+    end
+    -- The first transition sample on Global was 82.4 degrees with the
+    -- arm already at 127. Waiting for 84 triggered the clearance fallback.
+    local takeoff=first.rider and fov>=81.5 and x<55 and actual>18 and z>10
+    if (fov>=93 and z>8) or takeoff then
+        flight.since=nil
+        if not flight.active then
+            flight.active=true
+            flight.stall,flight.field=nil,nil
+            log(("flight start selected=%d arm=%.1f fov=%.1f"):format(target,actual,fov))
+        end
+        if first.rider then
+            flight.resume={id=pawnId,route=first.route}
+            leaveFirst(now,"takeoff")
+        end
+        first.pending=nil
+        if (flight.low~=0 or flight.high~=0) and classLabel(manager)=="SPPlayerCameraManager" then
+            local route=viewInfo()
+            if route and route.mode=="proxy" and classLabel(pc:GetViewTarget())=="SPCameraManagerProxyActor" then
+                flight.route,flight.owner=route,pawnId
+            end
+        end
+        return
+    end
+    if not flight.active then return end
+    if fov>91 or z> -10 or math.abs(x)>2 or math.abs(actual-target)>18 or blocked() then
+        flight.since=nil;return
+    end
+    if not flight.since then flight.since=now;return end
+    if now-flight.since<0.45 then return end
+    local saved=flight.resume
+    flight.active,flight.resume,flight.since=false,nil,nil
+    flight.lastMode=nil
+    log(("flight end target=%d arm=%.1f"):format(target,actual))
+    if not saved or saved.id~=pawnId or ride.first~=1 or next(first.changed) then return end
+    local route=viewInfo()
+    if not route or route.manager~=saved.route.manager or route.id~=saved.route.id or route.mode~=saved.route.mode then return end
+    target=200;nextScan=0
+    first.pending={route=route,rider=true,landing=true,deadline=now+1.6,retry=now+0.12}
+    log("mount first-person resuming after landing")
+end
+-- Some builds expose a desired camera bone as well as the origin sample.
+-- Only inspect the local camera module's reflected schema after a stall.
+-- Keep names between frames, never a module, property or camera reference.
+local function inheritedProperties(schema,visit)
+    local seen={}
+    for level=1,8 do
+        if not schema then break end
+        local ok,validType=pcall(function() return schema:IsValid() end)
+        if ok and not validType then break end
+        local found=false
+        schema:ForEachProperty(function(p)
+            local name=p:GetFName():ToString()
+            if seen[name] then return end
+            seen[name]=true
+            if visit(p,name) then found=true;return true end
+        end)
+        if found then break end
+        local got,parent=pcall(function() return schema:GetSuperStruct() end)
+        if not got or parent==schema then break end
+        schema=parent
+    end
+end
+local function schemaInput(schema)
+    local candidates,names={},{}
+    local origin=false
+    inheritedProperties(schema,function(p,k)
+        if #names<24 and #k<64 and (k:find("Bone") or k:find("Zoom") or k:find("SpringArm") or
+            k:find("Camera") or k:find("State") or k:find("Movement")) then names[#names+1]=k end
+        if k~="OriginCameraBoneInfo" and k~="TargetCameraBoneInfo" and k~="DesiredCameraBoneInfo" then return end
+        if not p:GetFullName():match("^StructProperty[ :]") then return end
+        if p:GetStruct():GetFName():ToString()~="SPCameraBoneInfo" then return end
+        if k=="OriginCameraBoneInfo" then origin=true else candidates[#candidates+1]=k end
+    end)
+    once("flight core fields="..table.concat(names,",").." targetCount="..#candidates.." origin="..tostring(origin))
+    if origin and #candidates==1 then return candidates[1],true end
+    return nil,origin or #candidates>0
+end
+local function boostField(core)
+    local ok,schema=pcall(function() return core:GetClass() end)
+    if ok and schema then
+        local key,recognized=schemaInput(schema)
+        if recognized then return key end
+    end
+    -- A valid class wrapper may expose none of the module's actual fields.
+    -- In that case also try the schema on the owning system property.
+    local declared
+    inheritedProperties(system:GetClass(),function(p,k)
+        if k=="CoreModule" then
+            if p:GetFullName():match("^StructProperty[ :]") then declared=p:GetStruct() end
+            return true
+        end
+    end)
+    if declared then
+        local key,recognized=schemaInput(declared)
+        if recognized then return key end
+    end
+    local got,prop,data=pcall(function() return core:GetPropertyAddress(),core:GetStructAddress() end)
+    if not got or not prop or not data or prop==0 or data==0 then return end
+    local report=inspect(9,prop,data)
+    if not report then return end
+    once("flight core struct "..report)
+    local key=report:match("^input=(%w+) ")
+    if key=="TargetCameraBoneInfo" or key=="DesiredCameraBoneInfo" then return key end
+end
+-- Distinguish an arm stuck at boost entry from takeoff, braking, obstacle
+-- compression or interpolation. Do not write to the final view or FOV.
+-- Inspect only reflected members of the current player's camera. A held
+-- spring input is useful only if it tracks the same full-boost shot on
+-- consecutive frames. Never drive blend history, solved lengths or POVs.
+local function unitInput(core,bone,length)
+    local declared
+    inheritedProperties(system:GetClass(),function(p,k)
+        if k=="CoreModule" and p:GetFullName():match("^StructProperty[ :]") then
+            declared=p:GetStruct()
+            return true
+        end
+    end)
+    local schema=declared or core:GetClass()
+    local unitType,unitKind
+    inheritedProperties(schema,function(p,k)
+        if k=="SpringArmCalculationUnit" then
+            unitKind=p:GetFullName():match("^([%w_]+)")
+            if unitKind=="StructProperty" then unitType=p:GetStruct() end
+            return true
+        end
+    end)
+    if not unitKind then once("flight spring unit missing");return end
+    if unitKind~="ObjectProperty" and unitKind~="ObjectPtrProperty" and not unitType then
+        once("flight spring unit unsupported "..unitKind);return
+    end
+    local unit=core.SpringArmCalculationUnit
+    if not unit then once("flight spring unit unavailable");return end
+    local owner=0
+    if not unitType then
+        if not valid(unit) then once("flight spring unit inactive");return end
+        unitType=unit:GetClass()
+        owner=unit:GetAddress()
+        if not owner or owner==0 then return end
+    end
+    local class=unitType:GetFName():ToString()
+    local exact=class=="SPSpringArmCalculationUnit"
+    local names,inputs={},{}
+    local function inspectFields(record,stype,prefix)
+        inheritedProperties(stype,function(p,key)
+            local kind=p:GetFullName():match("^([%w_]+)") or "unknown"
+            local sub,typ=nil,kind
+            if kind=="StructProperty" then
+                sub=p:GetStruct()
+                typ=sub:GetFName():ToString()
+            end
+            if #names<32 and #key<=70 then names[#names+1]=prefix..key.."/"..typ end
+            if not exact then return end
+            local scalar=kind=="FloatProperty" or kind=="DoubleProperty"
+            local path=prefix..key
+            if scalar and (key=="TargetArmLength" or key=="TargetSpringArmLength" or
+               key=="DesiredSpringArmLength" or key=="CurrentSpringArm" or key=="SpringArmLength") then
+                inputs[#inputs+1]={object=record,key=key,path=path}
+            elseif sub and typ=="SPCameraBoneInfo" and (key=="TargetCameraBoneInfo" or
+                   key=="DesiredCameraBoneInfo" or key=="CurrentSpringArm") then
+                local goal=record[key]
+                inputs[#inputs+1]={object=goal,key="SpringArmLength",path=path..".SpringArmLength",pose=true}
+            elseif prefix=="" and owner~=0 and key=="CurrentSpringArm" and
+                   (kind=="ObjectProperty" or kind=="ObjectPtrProperty") then
+                once("flight spring component class="..classLabel(record[key]))
+                local c=localSpring(record)
+                if c then inputs[#inputs+1]={object=c,key="TargetArmLength",
+                    path="CurrentSpringArm.TargetArmLength",component=c:GetAddress()} end
+            elseif prefix=="" and sub and key=="CurrentSpringArm" and typ:match("^SPSpringArm") then
+                inspectFields(record[key],sub,"CurrentSpringArm.")
+            end
+        end)
+    end
+    inspectFields(unit,unitType,"")
+    once(("flight spring class=%s kind=%s fields=%s inputs=%d"):format(class,unitKind,table.concat(names,","),#inputs))
+    if #inputs~=1 then return end
+    local v=inputs[1]
+    if not v.object then return end
+    local n=v.object[v.key]
+    if not finite(n) then once("flight spring nonnumeric "..v.path);return end
+    if math.abs(n-length)>0.5 then
+        once(("flight spring differs field=%s value=%.1f arm=%.1f"):format(v.path,n,length))
+        return
+    end
+    if v.pose then
+        local socket=v.object.SocketOffset
+        for _,axis in ipairs({"X","Y","Z"}) do
+            if not socket or not finite(socket[axis]) or math.abs(socket[axis]-bone.SocketOffset[axis])>0.5 then return end
+        end
+    end
+    return v,owner
+end
+local function requestSpring(core,bone,length,s)
+    local v,owner=unitInput(core,bone,length)
+    if not v then s.checked=true;return end
+    if not s.spring then
+        s.spring,s.unit,s.component=v.path,owner,v.component
+        return
+    end
+    s.checked=true
+    if s.spring~=v.path or s.unit~=owner or s.component~=v.component then return end
+    if v.component then
+        local previous=flight.component
+        if previous and (previous.id~=v.component or previous.unit~=owner or previous.pawn~=pawnId) then return end
+        local current=v.object[v.key]
+        local original=previous and previous.last==current and previous.original or current
+        flight.component={pawn=pawnId,unit=owner,id=v.component,original=original,last=target}
+    end
+    v.object[v.key]=target
+    local readback=v.object[v.key]
+    log(("flight spring request field=%s held=%.1f selected=%d readback=%s"):format(
+        v.path,length,target,tostring(finite(readback) and math.abs(readback-target)<0.02)))
+end
+local function boostTarget(core,bone,length,fov,now)
+    local offset=bone.SocketOffset
+    if fov<114.8 or fov>115.2 or math.abs(offset.Z-20)>0.5 or
+       math.abs(offset.X)>0.5 or length<199 or length>801 or math.abs(length-target)<=5 or
+       blocked() or not flight.sprintLoop or flight.sprintLoop<0 then
+        flight.stall=nil;return
+    end
+    local s=flight.stall
+    if not s or s.zoom~=target or s.owner~=pawnId or s.view~=flight.route.id or
+       s.manager~=flight.route.manager or now-s.last>0.25 or math.abs(s.length-length)>0.5 then
+        flight.stall={zoom=target,owner=pawnId,view=flight.route.id,manager=flight.route.manager,
+                      length=length,since=now,last=now,count=1}
+        return
+    end
+    s.last=now
+    if s.checked then return end
+    s.count=s.count+1
+    if s.count<3 or now-s.since<0.12 then return end
+    -- The unit fallback requires a second, independently resolved sample.
+    if flight.field~=false then
+        local ok,k=pcall(boostField,core)
+        flight.field=ok and k or false
+        if not flight.field then once("flight boost target unavailable, checking spring unit") end
+    end
+    if not flight.field then
+        local ok=pcall(requestSpring,core,bone,length,s)
+        if not ok then s.checked=true;once("flight spring check unavailable") end
+        return
+    end
+    s.checked=true
+    local goal=core[flight.field]
+    if not goal or not goal.SocketOffset then return end
+    local arm,y,x,z=goal.SpringArmLength,goal.SocketOffset.Y,goal.SocketOffset.X,goal.SocketOffset.Z
+    if not finite(arm) or not finite(x) or not finite(y) or not finite(z) or
+       math.abs(arm-length)>0.5 or math.abs(x-offset.X)>0.5 or
+       math.abs(z-offset.Z)>0.5 or math.abs(y-offset.Y)>0.5 then
+        once("flight boost target differs from origin, skipping")
+        return
+    end
+    -- One request per stalled selection. Success is checked against the
+    -- next pre-correction samples, independently of this setter.
+    goal.SpringArmLength=target
+    log(("flight boost request field=%s held=%.1f selected=%d"):format(flight.field,length,target))
+end
+-- Sprint can snapshot the distance at takeoff even after all nine flight
+-- presets change. Reconcile only the local airborne camera's current input.
+-- Never write to the rendered view or drive the wheel from a measured range.
+local function alignFlight(pawn,now)
+    local route=flight.route
+    if not route or not riding or not flight.active or profile~="mount" or
+       flight.owner~=pawnId or first.owner or target<200 or target>ride.maximum or
+       pc.bCinematicMode==true or not valid(system) or not valid(proxy) then flight.stall=nil;return end
+    local view,manager=pc:GetViewTarget(),pc.PlayerCameraManager
+    if not valid(view) or view:GetAddress()~=route.id or not valid(manager) or
+       manager:GetAddress()~=route.manager or not pawn:IsLocallyControlled() or not pc:IsLocalController() then
+        flight.route=nil;return
+    end
+    local bone=system.CoreModule.OriginCameraBoneInfo
+    local socket=bone.SocketOffset
+    local fov,length=manager:GetFOVAngle(),bone.SpringArmLength
+    if not finite(fov) or not finite(length) or not finite(socket.X) or
+       not finite(socket.Y) or not finite(socket.Z) or math.abs(socket.Y)>300 or
+       math.abs(socket.X)>2 or length<180 or length>850 then flight.stall=nil;return end
+    -- Normal (95,45), boost (115,20) and blends between them.
+    if fov<94 or fov>116 or socket.Z<17 or socket.Z>48 then flight.stall=nil;return end
+    flight.confirmed=not blocked()
+    local side=lateral(target)
+    local mode=fov>=113 and "fast" or fov<=97 and "normal" or "blend"
+    if mode~="fast" then flight.lastPreset=nil end
+    flight.boosting=mode=="fast" and flight.confirmed
+    local oldY=socket.Y
+    if mode=="fast" then
+        local ok=pcall(boostTarget,system.CoreModule,bone,length,fov,now)
+        if not ok then
+            flight.stall=nil
+            flight.field=false
+            once("flight boost target check unavailable, keeping profile correction")
+        end
+    else flight.stall=nil end
+    local verified=alignBone(bone,target,side)
+    if not verified then once("flight input readback unavailable") end
+    if mode~=flight.lastMode or target~=flight.lastZoom or side~=flight.lastSide then
+        flight.lastMode,flight.lastZoom,flight.lastSide=mode,target,side
+        flight.checkAt,flight.result=now+0.35,nil
+        log(("flight input %s arm=%.1f side=%.1f selected=%d lateral=%d readback=%s"):format(
+            mode,length,oldY,target,side,tostring(verified)))
+    elseif mode=="fast" and now>=flight.checkAt then
+        -- Use values read BEFORE the correction on a later frame. A good
+        -- immediate readback alone missed the frozen 200 and 520 arms.
+        local state=math.abs(length-target)<=5 and math.abs(oldY-side)<=3 and "matched" or "mismatch"
+        if state~=flight.result then
+            flight.result=state
+            log(("flight boost %s arm=%.1f selected=%d side=%.1f lateral=%d fov=%.1f"):format(
+                state,length,target,oldY,side,fov))
+        end
+        flight.checkAt=now+0.35
+    end
+end
+-- Approximate the mount's 42-unit forward pivot bias only while looking
+-- behind it. The socket rotates with pitch, even when the arm is at 1.
+-- Limit updates to changes in aim and reuse the normal camera scan.
+local function aimRider(pawn,now)
+    if not first.rider or now<first.aimAt then return end
+    first.aimAt=now+0.08
+    local aim=pc.PlayerCameraManager:GetCameraRotation()
+    if not finite(aim.Pitch) or not finite(aim.Yaw) then return end
+    local pitch=(aim.Pitch+180)%360-180
+    if math.abs(pitch)>91 then return end
+    local down=math.max(-89,math.min(89,math.floor(0.5-pitch)))
+    local rear=0
+    local ok,heading=pcall(function() return pawn:K2_GetActorRotation().Yaw end)
+    if ok and finite(heading) then
+        rear=math.max(0,math.floor(0.5-44*math.cos(math.rad(aim.Yaw-heading))))
+    else
+        once("mount heading unavailable, pitch correction only")
+    end
+    if math.abs(down-first.down)>=2 or math.abs(rear-first.rear)>=2 or
+       (rear==0 and first.rear~=0) or (down==0 and first.down~=0) then
+        first.down,first.rear=down,rear
+        nextScan=0
+    end
+end
+-- During a stationary mount transition Global can hold its ordinary close
+-- shot at 200 for over a second. Only defer fallback for this exact view.
+-- A failed clearance check after the rider view appears is never deferred.
+local function closeMountStop(manager,actual,range)
+    if first.riderSeen or not actual or math.abs(actual-200)>4 or range<145 or range>325 then return false end
+    local ok,match=pcall(function()
+        local p=system.CoreModule.OriginCameraBoneInfo.SocketOffset
+        return math.abs(manager:GetFOVAngle()-65)<2 and math.abs(p.X)<2 and
+            math.abs(p.Y)<3 and math.abs(p.Z+25)<2
+    end)
+    return ok and match
+end
 local function sample(pawn,now)
     local manager=pc.PlayerCameraManager
-    if not valid(manager) then return end
+    if not valid(manager) then
+        if first.rider then leaveFirst(now,"missing camera") end
+        return
+    end
+    if riding then watchFlight(now,manager) end
     local v=pawn:GetVelocity()
     local speed=math.sqrt(v.X*v.X+v.Y*v.Y)
     local pos=pawn:K2_GetActorLocation()
@@ -233,7 +1826,45 @@ local function sample(pawn,now)
     local range=math.sqrt(dx*dx+dy*dy+dz*dz)
     local yaw=math.rad(rot.Yaw)
     local side=dy*math.cos(yaw)-dx*math.sin(yaw)
-    if not finite(range) or not finite(side) or not finite(speed) then return end
+    if not finite(range) or not finite(side) or not finite(speed) then
+        if first.rider then leaveFirst(now,"invalid view") end
+        return
+    end
+    local back=dx*math.cos(yaw)+dy*math.sin(yaw)
+    -- Check the rendered view independently of the slower log schedule.
+    if first.rider and now-first.entered<0.65 then
+        local current=armReading()
+        if current and current>=0 and current<=15 then first.riderSeen=true end
+    elseif first.rider then
+        local actual=armReading()
+        local h=-dz
+        local horizontal=dx*dx+dy*dy
+        local clear=horizontal>=50*50 or h>=145 or (ride.lift==3 and h>=140 and horizontal>=35*35)
+        local safe=actual and actual>=0 and actual<=15 and h>=95 and h<=218 and
+            range<=255 and clear and math.abs(side)<95
+        if safe then
+            if first.parked then log("mount first-person accepted after close stop") end
+            first.unsafe,first.parked,first.riderSeen=nil,nil,true
+        elseif closeMountStop(manager,actual,range) then
+            if not first.parked then
+                first.parked=true
+                log("mount first-person waiting at close stop")
+            end
+            first.unsafe=nil
+            if now-first.entered>=5 then leaveFirst(now,"close stop timeout");return end
+        elseif not first.unsafe then first.unsafe=now
+        elseif now-first.unsafe>=0.18 then
+            log(("mount fallback height=%.1f back=%.1f side=%.1f pitch=%.1f rear=%d"):format(h,back,side,rot.Pitch,first.rear)..opticalState(manager))
+            leaveFirst(now,"rider clearance unconfirmed")
+            return
+        end
+    elseif first.owner and not first.rider and now-first.entered>=1 and
+           (back>35 or -back>((now<(first.strideUntil or 0)) and 66 or math.min(66,35+(first.advance or 0))) or
+            math.abs(side)>35 or range>130) then
+        if first.auto and now-first.entered<3 then leaveFirst(now,"unstable after resume")
+        else pauseFoot(now,false) end
+        return
+    end
     -- Speed bands only schedule samples. They never select a camera mode.
     local motion=speed<8 and "idle" or speed<300 and "slow" or speed<600 and "moving" or "fast"
     if motion~=lastMotion then lastMotion=motion;settle=now+0.4;followup=now+1.25 end
@@ -242,41 +1873,164 @@ local function sample(pawn,now)
         lastSample=now
         if now>=settle then settle=0 end
         if now>=followup then followup=0 end
+        if first.owner then
+            local extra=first.rider and (" tilt=%d rear=%d"):format(first.down,first.rear) or
+                allowFirst==2 and (" advance=%d pace=%s"):format(first.advance or 0,first.body.pace or "pending") or ""
+            log(("%sfirst-person view height=%.1f back=%.1f side=%.1f%s"):format(first.rider and "mount " or "",-dz,back,side,extra))
+        end
         log(("view target=%d range=%.0f side=%.0f speed=%.0f pitch=%.1f"):format(
             target,range,side,speed,rot.Pitch)..opticalState(manager))
     end
 end
-local function frame()
-    if stopped then return end
-    local now=os.clock()
-    if ready and valid(pc) then
-        local pawn=pc.Pawn
-        if not valid(pawn) or pawn:GetAddress()~=pawnId then
-            ready=false;nextScan=0
-        else
-            wheel(now)
-            if arm and not blocked() then
-                local ok=pcall(adjustBoom,pc,pawn,arm,camera,target)
-                if not ok then arm=nil;once("boom unavailable, using exploration configs") end
-            end
-            if now>=nextSample then
-                nextSample=now+0.15
-                local ok,err=pcall(sample,pawn,now)
-                if not ok then once("view measurement unavailable: "..tostring(err)) end
+-- Baseline launches have a dedicated read path. No zoom, body, input or
+-- camera edits are run, including when a sample fails or the pawn changes.
+local survey={next=0,records=0,id=nil,last=0,seen={},messages=0}
+local function readDefaults(now)
+    if now<survey.next then return end
+    survey.next=now+0.25
+    if not valid(pc) then pc=FindFirstOf("SPPlayerController") end
+    if not valid(pc) or pc.bCinematicMode==true or not pc:IsLocalController() then return end
+    local pawn,manager=pc.Pawn,pc.PlayerCameraManager
+    if not valid(pawn) or not valid(manager) or not pawn:IsLocallyControlled() then return end
+    if not valid(system) then system=FindFirstOf("SPCameraGameSystem") end
+    if not valid(system) then return end
+    local id=pawn:GetAddress()
+    if id~=survey.id then
+        survey.id,survey.records,survey.last,survey.seen=id,0,0,{}
+        log("baseline pawn="..classLabel(pawn).." manager="..classLabel(manager))
+    end
+    local bone=system.CoreModule.OriginCameraBoneInfo
+    local v,p,c=pawn:GetVelocity(),pawn:K2_GetActorLocation(),manager:GetCameraLocation()
+    local speed=math.sqrt(v.X*v.X+v.Y*v.Y)
+    local range=math.sqrt((p.X-c.X)^2+(p.Y-c.Y)^2+(p.Z-c.Z)^2)
+    local elapsed=now-survey.last
+    local length,side=bone.SpringArmLength,bone.SocketOffset.Y
+    local fov=manager:GetFOVAngle()
+    if survey.last==0 or elapsed>=4 or (speed>=10 and elapsed>=1) or
+       math.abs(survey.length-length)>1 or math.abs(survey.side-side)>1 or math.abs(survey.fov-fov)>1 then
+        survey.last,survey.length,survey.side,survey.fov=now,length,side,fov
+        log(("baseline view speed=%.0f range=%.1f pitch=%.1f fov=%.1f arm=%.1f socketX=%.1f socketY=%.1f socketZ=%.1f"):format(
+            speed,range,manager:GetCameraRotation().Pitch,fov,length,bone.SocketOffset.X,side,bone.SocketOffset.Z))
+    end
+    if now<survey.records then return end
+    survey.records=now+8
+    local class=StaticFindObject("/Script/SPGameFramework.SPCameraProxyComponent")
+    if not valid(class) then return end
+    local component
+    for _,item in pairs(pawn:K2_GetComponentsByClass(class) or {}) do
+        local comp=value(item)
+        if valid(comp) then component=comp;break end
+    end
+    if not component then return end
+    local function collectDefaults(owner,field,where)
+        if not valid(owner) then return end
+        local items=owner[field]
+        if not items or #items>256 then return end
+        local totals={}
+        items:ForEach(function(_,v)
+            local item=value(v)
+            local prop,data=item:GetPropertyAddress(),item:GetStructAddress()
+            if not prop or not data or prop==0 or data==0 then return end
+            local line=inspect(prop,data)
+            if not line then error("unable to read camera preset") end
+            if line~="other" then totals[line]=(totals[line] or 0)+1 end
+        end)
+        for line,count in pairs(totals) do
+            local key=where.." "..line
+            if survey.seen[key]~=count and survey.messages<256 then
+                survey.messages=survey.messages+1
+                survey.seen[key]=count
+                log("baseline "..key.." count="..count)
             end
         end
     end
+    collectDefaults(component.CameraEntryPointData,"EPConfigs","asset")
+    collectDefaults(component,"EntryPointConfigMap","player")
+    collectDefaults(system,"EntryPointConfigMap","system")
+end
+local function frame()
+    if stopped then return end
+    local now=os.clock()
+    flight.confirmed=false
+    flight.boosting=false
+    guardFirst(now)
+    if panel then
+        if valid(pc) and valid(pc.Pawn) then
+            local ok,err=pcall(menuInput,now)
+            if not ok then
+                closePanel()
+                once("menu input unavailable: "..tostring(err))
+                panel=nil
+            end
+        else closePanel() end
+    end
+    if baseline then
+        local ok,err=pcall(readDefaults,now)
+        if not ok then
+            survey.next=now+2
+            once("baseline measurement unavailable: "..tostring(err))
+        end
+        return
+    end
+    if active==1 and ready and valid(pc) then
+        local pawn=pc.Pawn
+        if not valid(pawn) or pawn:GetAddress()~=pawnId then
+            live.owner,live.count=nil,nil
+            swapBattle(now)
+            ready=false;nextScan=0
+        else
+            local delta=input()
+            watchBattle(now,pawn,delta~=0)
+            wheel(now,delta)
+            if battle.state==0 and not battle.pending then retryFoot(now) end
+            if first.pending then tryCloseView(now) end
+            if battle.state==0 and not battle.pending and arm and not blocked() then
+                local ok=pcall(adjustBoom,pc,pawn,arm,camera,target)
+                if not ok then arm=nil;once("boom unavailable, using exploration configs") end
+            end
+            if first.rider then aimRider(pawn,now) end
+            if now>=nextSample then
+                nextSample=now+0.15
+                local ok,err=pcall(sample,pawn,now)
+                if not ok then
+                    if first.rider then leaveFirst(now,"measurement unavailable") end
+                    once("view measurement unavailable: "..tostring(err))
+                end
+            end
+            if flight.route then
+                local ok=pcall(alignFlight,pawn,now)
+                if not ok then
+                    flight.route=nil
+                    once("flight input unavailable, keeping presets")
+                end
+            end
+            if not flight.route then flight.stall=nil end
+        end
+    end
+    if flight.component and not flight.boosting then releaseSpring() end
+    if not ready and battle.state>0 then suspendBattle() end
+    if flight.scoped~=flight.confirmed then
+        flight.scoped=flight.confirmed
+        nextScan=0
+    end
     if now>=nextScan then scan(now) end
+    if (first.owner or first.pending) and (stopped or not ready) then leaveFirst(now,"camera unavailable") end
+    if stopped then closePanel() end
 end
 local failures=0
 local function tick()
-    if stopped then return end
+    if stopped then
+        if next(first.changed) and os.clock()>=first.retry then restoreMeshes(os.clock()) end
+        return
+    end
     local ok,err=pcall(frame)
     if ok then failures=0;return end
+    first.resume=nil
+    leaveFirst(os.clock(),"driver error")
     failures=failures+1
     once("check: "..tostring(err))
-    if failures>=5 then stopped=true;log("disabled after repeated errors") end
+    if failures>=5 then stopped=true;closePanel();log("disabled after repeated errors") end
 end
 local ok,handle=pcall(LoopInGameThreadAfterFrames,1,tick)
-if ok then log("started v5, wheel range 40..800, target=800")
+if ok then log(("started v6.14 preview, wheel range 40..%d, target=%d active=%d sensitivity=%d firstPerson=%d shoulder=%d"):format(maximum,target,active,sensitivity,allowFirst,shoulder))
 else log("disabled: "..tostring(handle)) end

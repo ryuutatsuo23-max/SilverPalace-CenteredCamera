@@ -3,13 +3,16 @@ import hashlib
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import zipfile
 
 ROOT = Path(__file__).absolute().parent
 BUILD = ROOT / "build"
-NAME = "CenteredCamera-V5-Install.zip"
+NAME = "CenteredCamera-V6.14-Install.zip"
 MOD = "Files/ue4ss/Mods/CenteredCamera/"
+
+
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -30,15 +33,16 @@ def payload():
         "Files/ue4ss/LICENSE": "runtime/LICENSE",
         "Files/ue4ss/UE4SS-settings.ini": "UE4SS-settings.ini",
         MOD + "Scripts/main.lua": "main.lua",
+        MOD + "menu-v614.dll": "build/menu-v614.dll",
         MOD + "enabled.txt": "enabled.txt",
-        MOD + "centered-v5.dll": "build/centered-v5.dll",
+        MOD + "centered-v614.dll": "build/centered-v614.dll",
     }
     data = {rel: (ROOT / src).read_bytes() for rel, src in files.items()}
     data["Files/ue4ss/Mods/mods.txt"] = b"CameraUnlock : 0\r\n"
     return data
 
 
-def archive(data, name, live=None):
+def archive(data, name, v5=None):
     out = target(name)
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="camera-test-") as work:
         work = Path(work)
@@ -58,8 +62,14 @@ def archive(data, name, live=None):
                 raise ValueError("ZIP verification failed")
             z.extractall(work)
         args = [BUILD / "SetupTests.exe", work]
-        if live:
-            args.append(live)
+        if v5:
+            if digest(Path(v5).read_bytes()) != "2446dd603ca3de49c350bf5758f2da606da4fbf719f5853a8a634407d4d03ac5":
+                raise ValueError("Expected the original v5.0.1 installer ZIP")
+            legacy = work / "v5"
+            legacy.mkdir()
+            with zipfile.ZipFile(v5) as old:
+                for file in ("Scripts/main.lua", "centered-v5.dll"):
+                    (legacy / Path(file).name).write_bytes(old.read(MOD + file))
         subprocess.run(args, check=True, cwd=BUILD)
         os.replace(temp, out)
     checksum = f"{digest(out.read_bytes())}  {name}\n"
@@ -68,4 +78,4 @@ def archive(data, name, live=None):
 
 
 if __name__ == "__main__":
-    archive(payload(), NAME)
+    archive(payload(), NAME, sys.argv[1] if len(sys.argv) > 1 else None)

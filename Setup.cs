@@ -1,4 +1,4 @@
-// CenteredCamera V5 for Windows x64. Built with the .NET Framework C# compiler.
+// CenteredCamera V6.14 for Windows x64. Built with Roslyn for .NET Framework.
 // Offline file installation only. No process access beyond checking game names.
 using System;
 using System.Collections.Generic;
@@ -10,8 +10,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyTitle("CenteredCamera V5 Setup")]
-[assembly: System.Reflection.AssemblyVersion("5.0.0.0")]
+[assembly: System.Reflection.AssemblyTitle("CenteredCamera V6.14 Setup")]
+[assembly: System.Reflection.AssemblyVersion("6.14.0.0")]
 
 internal static class CameraFiles
 {
@@ -21,13 +21,18 @@ internal static class CameraFiles
     internal const string List = @"ue4ss\Mods\mods.txt";
     internal const string Settings = @"ue4ss\UE4SS-settings.ini";
     const string FullIni = "4D994F37A06F3BF137DE0FBC4BB4974E3FC780FF1D94521879D455DE1D9B29B8";
+    internal const string Driver = Root+@"Scripts\main.lua";
+    internal const string OldDriverHash = "D6B7C263FFE79F440A5112F95A97EE4FC53172AD7CFEF2BAB8F18FA7A432E927";
+    internal const string OldLibrary = Root+"centered-v5.dll";
+    internal const string OldLibraryHash = "4F0DD5BA595E54DD69EC465F1AD33E78C896AF76D93D230EB11F936C31A2E993";
     internal static readonly string[,] Files = {
         { @"ue4ss\LICENSE", "99E1D8F8B7CB68E8B2313380AE3B0C8115E39DFBC443FCF21FD67AB74CE1D57E" },
         { Settings, "CB786B1391B55017A3D616B180FE2CB1641CE66471BFF6D49876B3DDA6429315" },
         { List, "F549E1E42377F75A3A0FA74FD57674FF4F749E0FAD223D9EAC21C30F3FCCEFB2" },
         { @"ue4ss\UE4SS.dll", "3843D81A8280096B0DE3C750EEBF15507E374C250DC551CBF07E7BE7ACC1E2BA" },
-        { Root+"centered-v5.dll", "4F0DD5BA595E54DD69EC465F1AD33E78C896AF76D93D230EB11F936C31A2E993" },
-        { Root+@"Scripts\main.lua", "D6B7C263FFE79F440A5112F95A97EE4FC53172AD7CFEF2BAB8F18FA7A432E927" },
+        { Root+"centered-v614.dll", "9566DB64143649FE49A9CD7ECAE51284483A394E5A669ED464F3F5E1A6EED834" },
+        { Root+"menu-v614.dll", "0890C38E73375D8D1089860FA6060B72D2C3E2A05F9465EC9C1C475890457CA3" },
+        { Driver, "02B1A1B37612BE4A92C7996C9C243AFCB75C7DB4DDFFB6A66AD92BBCA1344DE4" },
         { Root+"enabled.txt", "4C098481EAC747F7DE7EED97F7838022DD570712F8B9A1DD4B2D354A8731E064" },
         { "dwmapi.dll", "21FAFB3E49958E2B16721D57D5C1AF3EFCAAAE6D91A430BB6124A67E80F5FB42" }
     };
@@ -76,7 +81,7 @@ internal static class CameraFiles
     {
         if (Hash(Safe(win, Game)) != GameHash)
             throw new IOException("This game executable differs from the tested Global build. Installation stopped. "
-                + "Wait for a compatible build. If V5 was already installed, you can still remove it here.");
+                + "Wait for a compatible build. If V6.14 was already installed, you can still remove it here.");
     }
 
     internal static void RequireClosed()
@@ -100,10 +105,10 @@ internal static class CameraFiles
         }
     }
 
-    static void Verify(string path, int i)
+    static void Verify(string path, int i, bool installed=false)
     {
         string hash = Hash(path);
-        if (hash == Files[i,1] || (Files[i,0] == Settings && hash == FullIni)) return;
+        if (hash == Files[i,1] || (installed && Files[i,0] == Settings && hash == FullIni)) return;
         throw new IOException("Unrecognized file. Setup will leave it alone.\n" + path);
     }
 
@@ -127,7 +132,13 @@ internal static class CameraFiles
             if (File.Exists(dst))
             {
                 if (name == List) CheckList(dst);
-                else Verify(dst,i);
+                else if (!remove && name == Driver && Hash(dst) == OldDriverHash) {
+                    string legacy=Safe(win,OldLibrary);
+                    if (Directory.Exists(legacy) || (File.Exists(legacy) && Hash(legacy)!=OldLibraryHash))
+                        throw new IOException("Unrecognized V5 library. Setup will leave it alone.");
+                    plan.Add(i);
+                }
+                else Verify(dst,i,true);
                 if (remove) plan.Insert(0,i);
             }
             else if (!remove) plan.Add(i);
@@ -135,14 +146,31 @@ internal static class CameraFiles
         return plan;
     }
 
-    // No overwrite. Undo only files created by this invocation if a copy fails.
+    // Move only verified V5 files aside on the same volume. Keep them until
+    // the whole installation verifies. Never overwrite an unexpected file.
+    static void StageOld(string win,string name,string expected,Dictionary<string,string> backups)
+    {
+        string path=Safe(win,name);
+        if (!File.Exists(path)) return;
+        if (Hash(path)!=expected) throw new IOException("The previous installation changed. Run Check again.");
+        string backup=Safe(win,name+"."+Guid.NewGuid().ToString("N")+".bak");
+        File.Move(path,backup);
+        backups.Add(path,backup);
+        if (Hash(backup)!=expected) throw new IOException("The previous file changed during installation.");
+    }
+
     internal static void CopyMissing(string win, string source, List<int> plan)
     {
         var created=new List<string>();
+        var backups=new Dictionary<string,string>();
         try {
             foreach (int i in plan)
             {
                 string dst=Safe(win,Files[i,0]);
+                if (Files[i,0]==Driver && File.Exists(dst)) {
+                    StageOld(win,Driver,OldDriverHash,backups);
+                    StageOld(win,OldLibrary,OldLibraryHash,backups);
+                }
                 Directory.CreateDirectory(Path.GetDirectoryName(dst));
                 using (var input=File.OpenRead(Safe(source,Files[i,0])))
                 using (var output=new FileStream(dst,FileMode.CreateNew,FileAccess.Write,FileShare.None))
@@ -156,8 +184,10 @@ internal static class CameraFiles
         } catch {
             created.Reverse();
             foreach (string file in created) File.Delete(Safe(Path.GetDirectoryName(file),Path.GetFileName(file)));
+            foreach (var pair in backups) File.Move(pair.Value,pair.Key);
             throw;
         }
+        foreach (string file in backups.Values) File.Delete(Safe(Path.GetDirectoryName(file),Path.GetFileName(file)));
     }
 
     internal static void RemoveCamera(string win, List<int> plan)
@@ -190,12 +220,12 @@ internal sealed class Setup : Form
     }
     internal Setup()
     {
-        Text="CenteredCamera V5  |  Silver Palace Global";
+        Text="CenteredCamera V6.14  |  Silver Palace Global";
         Font=new Font("Segoe UI",10); BackColor=Color.White; AutoScaleMode=AutoScaleMode.Dpi;
         ClientSize=new Size(620,389); FormBorderStyle=FormBorderStyle.FixedDialog;
         StartPosition=FormStartPosition.CenterScreen; MaximizeBox=false;
-        Note("CenteredCamera V5",18,43,Color.FromArgb(26,52,78),20);
-        Note("Silver Palace Global   /   Windows x64   /   Zoom 40 to 800",65,28,Color.DimGray,10);
+        Note("CenteredCamera V6.14",18,43,Color.FromArgb(26,52,78),20);
+        Note("Silver Palace Global   /   Windows x64   /   Home opens settings",65,28,Color.DimGray,10);
         Note("Game folder",104,25,Color.Black,10);
         folder.SetBounds(24,136,464,30); Controls.Add(folder);
         ActionButton("Browse...",498,130,98,delegate {
@@ -205,10 +235,10 @@ internal sealed class Setup : Form
                 if (picker.ShowDialog(this)==DialogResult.OK) {folder.Text=picker.SelectedPath; Run("Check");}
             }
         });
-        Note("Unofficial mod. UE4SS changes camera settings in memory. Using mods can cause a crash or an account ban. Close the game before installing or removing V5.",183,62,Color.SaddleBrown,10);
+        Note("Unofficial mod. UE4SS changes camera settings in memory. Using mods can cause a crash or an account ban. Close the game before installing or removing V6.14.",183,62,Color.SaddleBrown,10);
         ActionButton("Check",24,257,115,delegate {Run("Check");});
-        ActionButton("Remove V5",149,257,127,delegate {Run("Remove");});
-        var install=ActionButton("Install / repair V5",396,257,200,delegate {Run("Install");});
+        ActionButton("Remove V6.14",149,257,155,delegate {Run("Remove");});
+        var install=ActionButton("Install / update",396,257,200,delegate {Run("Install");});
         install.BackColor=Color.FromArgb(29,79,100);install.ForeColor=Color.White;install.FlatStyle=FlatStyle.Flat;
         status=Note("Choose a folder, then click Check.",313,70,Color.DarkSlateGray,10);
         folder.TextChanged+=delegate {status.Text="Click Check to verify this folder.";};
@@ -227,19 +257,19 @@ internal sealed class Setup : Form
             string win=CameraFiles.Resolve(folder.Text);
             if (!remove) CameraFiles.VerifyGame(win);
             var plan=CameraFiles.Plan(win,source,remove);
-            if (plan.Count==0) {status.Text=remove ? "V5 is already removed." : "V5 is installed and verified. No changes needed.";return;}
-            if (mode=="Check") {status.Text="Compatible build. Install / repair will add "+plan.Count+" missing files.";return;}
+            if (plan.Count==0) {status.Text=remove ? "V6.14 is already removed." : "V6.14 is installed and verified. No changes needed.";return;}
+            if (mode=="Check") {status.Text="Compatible build. Click Install / update to install V6.14 or upgrade a standard V5 copy.";return;}
             CameraFiles.RequireClosed();
-            string prompt=remove ? "Remove only verified V5 files? The shared UE4SS loader will remain installed."
-                : "Install V5 and any missing UE4SS files? Using mods carries an account-ban risk.";
+            string prompt=remove ? "Remove only verified V6.14 files? The shared UE4SS loader will remain installed."
+                : "Install V6.14 and any missing UE4SS files? This replaces stock V5 files if found. Using mods carries an account-ban risk.";
             if (MessageBox.Show(this,prompt+"\n\n"+win,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
             CameraFiles.RequireClosed();
             if (!remove) CameraFiles.VerifyGame(win);
             plan=CameraFiles.Plan(win,source,remove);
             if (remove) CameraFiles.RemoveCamera(win,plan);
             else CameraFiles.CopyMissing(win,source,plan);
-            status.Text=remove ? "V5 removed. UE4SS remains installed. See the included guide for full removal."
-                : "V5 installed and verified. Start the game from your usual launcher.";
+            status.Text=remove ? "V6.14 removed. UE4SS remains installed. Your saved preferences are kept."
+                : "V6.14 installed and verified. Launch as usual and press Home in game.";
         } catch (Exception e) {
             status.Text="Setup stopped. See the message for details.";
             MessageBox.Show(this,e.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Information);

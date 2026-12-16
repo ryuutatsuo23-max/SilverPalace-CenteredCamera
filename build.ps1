@@ -22,10 +22,6 @@ Push-Location -LiteralPath $build
 try {
     python -B ..\test_lua.py
     if($LASTEXITCODE){throw 'Lua checks failed'}
-    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /Fe:test.exe ..\test.cpp
-    if($LASTEXITCODE){throw 'Test build failed'}
-    & "$build\test.exe"
-    if($LASTEXITCODE){throw 'Camera checks failed'}
     # Generate an import library from public UE4SS API symbols only.
     $api='^\?(?:\?[01]Lua@LuaMadeSimple|(?:get_stack_size|is_integer|get_integer|set_string)@Lua@LuaMadeSimple|(?:GetPropertyLink|GetPropertiesSize)@UStruct@Unreal|GetName@UObject@Unreal|(?:GetName|GetFullName)@FField@Unreal|(?:GetPropertyLinkNext|GetOffset_Internal|GetArrayDim|GetElementSize|ClearValue|Identical)@FProperty@Unreal|GetStruct@FStructProperty@Unreal|(?:GetPropertyValueInContainer|SetPropertyValue)@FBoolProperty@Unreal)@RC@@'
     $symbols=dumpbin.exe /nologo /exports $ue | ForEach-Object {
@@ -37,9 +33,36 @@ try {
     @('LIBRARY UE4SS.dll','EXPORTS')+$symbols | Set-Content -LiteralPath "$build\UE4SS.def" -Encoding ascii
     lib.exe /nologo /machine:x64 /def:UE4SS.def /out:UE4SS.lib
     if($LASTEXITCODE){throw 'Runtime imports failed'}
-    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /LD /Fe:centered-v5.dll ..\camera.cpp UE4SS.lib /link /Brepro /DYNAMICBASE /NXCOMPAT
-    if($LASTEXITCODE){throw 'Companion build failed'}
-    Get-FileHash -LiteralPath "$build\centered-v5.dll" | Format-List
+    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /DMENU_TEST /Fe:MenuTest.exe ..\menu.cpp user32.lib gdi32.lib
+    if($LASTEXITCODE){throw 'Menu test build failed'}
+    & "$build\MenuTest.exe"
+    if($LASTEXITCODE){throw 'Menu tests failed'}
+    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /LD /Fe:menu-v614.dll ..\menu.cpp UE4SS.lib user32.lib gdi32.lib /link /Brepro /DYNAMICBASE /NXCOMPAT
+    if($LASTEXITCODE){throw 'Menu build failed'}
+    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /DCAMERA_FIRST_PERSON /DCAMERA_CURVE_TYPES /DCAMERA_MOUNT /DCAMERA_FLIGHT /Fe:CameraPreviewTest.exe ..\test.cpp
+    if($LASTEXITCODE){throw 'Camera test build failed'}
+    & "$build\CameraPreviewTest.exe"
+    if($LASTEXITCODE){throw 'Camera tests failed'}
+    # UE4SS 4.0 reflected camera map and weak object accessors for the camera mod.
+    @('LIBRARY UE4SS.dll','EXPORTS','?GetKeyProp@FMapProperty@Unreal@RC@@QEAAAEAPEAVFProperty@23@XZ',
+        '?GetPathName@UObject@Unreal@RC@@QEBA?AV?$basic_string@_WU?$char_traits@_W@std@@V?$allocator@_W@2@@std@@PEAV123@@Z',
+        '?GetInner@FArrayProperty@Unreal@RC@@QEAAAEAPEAVFProperty@23@XZ',
+        '?InitializeValue@FProperty@Unreal@RC@@QEBAXPEAX@Z',
+        '?CopyCompleteValue@FProperty@Unreal@RC@@QEBAXPEAXPEBX@Z',
+        '?DestroyValue@FProperty@Unreal@RC@@QEBAXPEAX@Z',
+        '?GetMapLayout@FMapProperty@Unreal@RC@@QEAAAEAUFScriptMapLayout@23@XZ',
+        '?GetEnum@FEnumProperty@Unreal@RC@@QEAAAEAV?$TObjectPtr@VUEnum@Unreal@RC@@@23@XZ',
+        '?GetEnum@FByteProperty@Unreal@RC@@QEAAAEAV?$TObjectPtr@VUEnum@Unreal@RC@@@23@XZ',
+        '?GetObjectPropertyValue@FObjectPropertyBase@Unreal@RC@@QEBAPEAVUObject@23@PEBX@Z',
+        '??0FWeakObjectPtr@Unreal@RC@@QEAA@PEBVUObject@12@@Z',
+        '?Get@FWeakObjectPtr@Unreal@RC@@QEBAPEAVUObject@23@XZ',
+        '?GetValueProp@FMapProperty@Unreal@RC@@QEAAAEAPEAVFProperty@23@XZ') |
+        Set-Content -LiteralPath "$build\CurveTypes.def" -Encoding ascii
+    lib.exe /nologo /machine:x64 /def:CurveTypes.def /out:CurveTypes.lib
+    if($LASTEXITCODE){throw 'Map property imports failed'}
+    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /DCAMERA_FIRST_PERSON /DCAMERA_CURVE_TYPES /DCAMERA_MOUNT /DCAMERA_FLIGHT /LD /Fe:centered-v614.dll ..\camera.cpp UE4SS.lib CurveTypes.lib /link /Brepro /DYNAMICBASE /NXCOMPAT
+    if($LASTEXITCODE){throw 'Camera build failed'}
+    Get-FileHash -LiteralPath "$build\menu-v614.dll","$build\centered-v614.dll" | Format-List
 } finally { Pop-Location }
 
 # Use deterministic Roslyn output targeting .NET Framework. No SDK needed to run setup.
