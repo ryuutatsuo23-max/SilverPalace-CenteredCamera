@@ -8,13 +8,8 @@ import zipfile
 
 ROOT = Path(__file__).absolute().parent
 BUILD = ROOT / "build"
-NAME = "CenteredCamera-V5-Windows-x64.zip"
+NAME = "CenteredCamera-V5-Install.zip"
 MOD = "Files/ue4ss/Mods/CenteredCamera/"
-SOURCE = ("camera.cpp", "test.cpp", "main.lua", "test_lua.py", "Setup.cs", "SetupTests.cs",
-          "UE4SS-settings.ini", "enabled.txt", "PackageReadme.txt", "build.ps1", "pack.py",
-          "README.md", "LICENSE", ".gitattributes", ".gitignore")
-
-
 def digest(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -29,7 +24,6 @@ def target(name):
 def payload():
     files = {
         "Setup.exe": "build/Setup.exe",
-        "README.txt": "PackageReadme.txt",
         "LICENSE.txt": "LICENSE",
         "Files/dwmapi.dll": "runtime/dwmapi.dll",
         "Files/ue4ss/UE4SS.dll": "runtime/UE4SS.dll",
@@ -39,17 +33,12 @@ def payload():
         MOD + "enabled.txt": "enabled.txt",
         MOD + "centered-v5.dll": "build/centered-v5.dll",
     }
-    files.update({"Source/" + name: name for name in SOURCE})
     data = {rel: (ROOT / src).read_bytes() for rel, src in files.items()}
     data["Files/ue4ss/Mods/mods.txt"] = b"CameraUnlock : 0\r\n"
     return data
 
 
 def archive(data, name, live=None):
-    data = data.copy()
-    data["SHA256SUMS.txt"] = "".join(
-        f"{digest(data[p])}  {p}\n" for p in sorted(data)
-    ).encode("ascii")
     out = target(name)
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="camera-test-") as work:
         work = Path(work)

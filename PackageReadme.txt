@@ -10,7 +10,7 @@ Before using this mod
 This is an unofficial native mod. UE4SS changes camera settings in game
 memory. It can cause crashes or an anti-cheat account ban. There is no
 guarantee that the game permits mods. The installer and V5 DLL are
-unsigned. Review the included source and only use a copy you trust.
+unsigned. Review the source on GitHub and only use a copy you trust.
 Setup works offline and never launches the game or changes Aurora.
 
 Install or repair
@@ -63,5 +63,5 @@ https://gamebanana.com/mods/757479
 The original CameraUnlock DLL, settings app and scripts are not included.
 UE4SS 4.0.0 runtime, distributed with its MIT notice in Files\ue4ss\LICENSE
 https://github.com/UE4SS-RE/RE-UE4SS/releases/tag/v4.0.0
-Installer source and camera C++ source are under Source. The Lua source
-is Files\ue4ss\Mods\CenteredCamera\Scripts\main.lua.
+Source and build instructions
+https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera
