@@ -9,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).absolute().parent
 BUILD = ROOT / "build"
-NAME = "CenteredCamera-V6.15.7-Install.zip"
+NAME = "CenteredCamera-V6.16.4-Install.zip"
 MOD = "Files/ue4ss/Mods/CenteredCamera/"
 
 
@@ -28,12 +28,13 @@ def payload():
     files = {
         "Setup.exe": "build/Setup.exe",
         "LICENSE.txt": "LICENSE",
+        "README.txt": "PackageReadme.txt",
         "Files/dwmapi.dll": "runtime/dwmapi.dll",
         "Files/ue4ss/UE4SS.dll": "runtime/UE4SS.dll",
         "Files/ue4ss/LICENSE": "runtime/LICENSE",
         "Files/ue4ss/UE4SS-settings.ini": "UE4SS-settings.ini",
         MOD + "Scripts/main.lua": "main.lua",
-        MOD + "menu-v6151.dll": "build/menu-v6151.dll",
+        MOD + "menu-v6164.dll": "build/menu-v6164.dll",
         MOD + "enabled.txt": "enabled.txt",
         MOD + "centered-v6157.dll": "build/centered-v6157.dll",
     }
@@ -42,7 +43,7 @@ def payload():
     return data
 
 
-def archive(data, name, v5=None, v614=None, v6141=None):
+def archive(data, name, v5=None, v614=None, v6141=None, v6157=None):
     out = target(name)
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="camera-test-") as work:
         work = Path(work)
@@ -69,6 +70,8 @@ def archive(data, name, v5=None, v614=None, v6141=None):
              ("centered-v614.dll", "menu-v614.dll")),
             (v6141, "v6141", "5c1589a71d86d545274a515b2324ab35050ab7dd911bd828f368003a19a370d3",
              ("centered-v614.dll", "menu-v6141.dll")),
+            (v6157, "v6157", "4f191f720b2f2ff26d2a628c9a20e5c68926328857b9c4caa2b6194e7288d084",
+             ("centered-v6157.dll", "menu-v6151.dll")),
         ):
             if not archive_path:
                 continue

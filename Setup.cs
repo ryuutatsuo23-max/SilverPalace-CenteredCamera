@@ -1,4 +1,4 @@
-// CenteredCamera V6.15.7 for Windows x64. Built with Roslyn for .NET Framework.
+// CenteredCamera V6.16.4 for Windows x64. Built with Roslyn for .NET Framework.
 // Offline file installation only. No process access beyond checking game names.
 using System;
 using System.Collections.Generic;
@@ -10,8 +10,8 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Windows.Forms;
 
-[assembly: System.Reflection.AssemblyTitle("CenteredCamera V6.15.7 Setup")]
-[assembly: System.Reflection.AssemblyVersion("6.15.7.0")]
+[assembly: System.Reflection.AssemblyTitle("CenteredCamera V6.16.4 Setup")]
+[assembly: System.Reflection.AssemblyVersion("6.16.4.0")]
 
 internal static class CameraFiles
 {
@@ -24,6 +24,9 @@ internal static class CameraFiles
     const string FullIni = "F79FD56D9AD380F20B76E99404DA94DB0A9F61964ED79A415FA0D6E084FEFDEB";
     const string OldFullIni = "4D994F37A06F3BF137DE0FBC4BB4974E3FC780FF1D94521879D455DE1D9B29B8";
     internal const string Driver = Root+@"Scripts\main.lua";
+    internal const string BoostMenu = Root+"menu-v6151.dll";
+    internal const string BoostMenuHash = "F6B22C1EB92A7C8E0AA6EFAD740C89567AB9E8A7703B56ECC38B05EFB1E2C81B";
+    internal const string BoostDriverHash = "851CEBDD8F914E42D07D7550E22D023304E74925A781D9E2072262651C5ED567";
     internal const string PriorLibrary = Root+"centered-v614.dll";
     internal const string PriorLibraryHash = "9566DB64143649FE49A9CD7ECAE51284483A394E5A669ED464F3F5E1A6EED834";
     internal const string StyledMenu = Root+"menu-v6141.dll";
@@ -41,8 +44,8 @@ internal static class CameraFiles
         { List, "F549E1E42377F75A3A0FA74FD57674FF4F749E0FAD223D9EAC21C30F3FCCEFB2" },
         { @"ue4ss\UE4SS.dll", "3843D81A8280096B0DE3C750EEBF15507E374C250DC551CBF07E7BE7ACC1E2BA" },
         { Root+"centered-v6157.dll", "A113C8556B727F979D7564831B5278F8EE9A178F9DEA4D2BDAEEB9CE5888CC14" },
-        { Root+"menu-v6151.dll", "F6B22C1EB92A7C8E0AA6EFAD740C89567AB9E8A7703B56ECC38B05EFB1E2C81B" },
-        { Driver, "851CEBDD8F914E42D07D7550E22D023304E74925A781D9E2072262651C5ED567" },
+        { Root+"menu-v6164.dll", "1AA0FDEEBBFE41052C4C1A2D35FF02CA3AD78F738E1B875A8C4572D8B9C4A31F" },
+        { Driver, "12F607683D66BC37B4A61B2410BC4079A9A23503CA3F4DB41D06349B3A16300B" },
         { Root+"enabled.txt", "4C098481EAC747F7DE7EED97F7838022DD570712F8B9A1DD4B2D354A8731E064" },
         { "dwmapi.dll", "21FAFB3E49958E2B16721D57D5C1AF3EFCAAAE6D91A430BB6124A67E80F5FB42" }
     };
@@ -91,7 +94,7 @@ internal static class CameraFiles
     {
         if (Hash(Safe(win, Game)) != GameHash)
             throw new IOException("This game executable differs from the tested Global build. Installation stopped. "
-                + "Wait for a compatible build. If V6.15.7 was already installed, you can still remove it here.");
+                + "Wait for a compatible build. If V6.16.4 was already installed, you can still remove it here.");
     }
 
     internal static void RequireClosed()
@@ -167,7 +170,11 @@ internal static class CameraFiles
                 else if (!remove && name == Settings && NeedsViewport(Hash(dst))) plan.Add(i);
                 else if (!remove && name == Driver) {
                     string hash=Hash(dst);
-                    if (hash == OldDriverHash) {
+                    if (hash == BoostDriverHash) {
+                        // V6.15.7 already uses the verified camera DLL in Files.
+                        CheckLegacy(win,BoostMenu,BoostMenuHash);
+                        plan.Add(i);
+                    } else if (hash == OldDriverHash) {
                         CheckLegacy(win,OldLibrary,OldLibraryHash);
                         plan.Add(i);
                     } else if (hash == PreviousDriverHash || hash == StyledDriverHash) {
@@ -215,10 +222,11 @@ internal static class CameraFiles
                 }
                 if (Files[i,0]==Driver && File.Exists(dst)) {
                     string hash=Hash(dst);
-                    if (hash!=OldDriverHash && hash!=PreviousDriverHash && hash!=StyledDriverHash)
+                    if (hash!=OldDriverHash && hash!=PreviousDriverHash && hash!=StyledDriverHash && hash!=BoostDriverHash)
                         throw new IOException("Camera changed. Run Check again.");
                     StageOld(win,Driver,hash,backups);
-                    if (hash==OldDriverHash) StageOld(win,OldLibrary,OldLibraryHash,backups);
+                    if (hash==BoostDriverHash) StageOld(win,BoostMenu,BoostMenuHash,backups);
+                    else if (hash==OldDriverHash) StageOld(win,OldLibrary,OldLibraryHash,backups);
                     else {
                         StageOld(win,PriorLibrary,PriorLibraryHash,backups);
                         if (hash==StyledDriverHash) StageOld(win,StyledMenu,StyledMenuHash,backups);
@@ -276,11 +284,11 @@ internal sealed class Setup : Form
     }
     internal Setup()
     {
-        Text="CenteredCamera V6.15.7  |  Silver Palace Global";
+        Text="CenteredCamera V6.16.4  |  Silver Palace Global";
         Font=new Font("Segoe UI",10); BackColor=Color.White; AutoScaleMode=AutoScaleMode.Dpi;
         ClientSize=new Size(620,389); FormBorderStyle=FormBorderStyle.FixedDialog;
         StartPosition=FormStartPosition.CenterScreen; MaximizeBox=false;
-        Note("CenteredCamera V6.15.7",18,43,Color.FromArgb(26,52,78),20);
+        Note("CenteredCamera V6.16.4",18,43,Color.FromArgb(26,52,78),20);
         Note("Silver Palace Global   /   Windows x64   /   Home opens settings",65,28,Color.DimGray,10);
         Note("Game folder",104,25,Color.Black,10);
         folder.SetBounds(24,136,464,30); Controls.Add(folder);
@@ -291,9 +299,9 @@ internal sealed class Setup : Form
                 if (picker.ShowDialog(this)==DialogResult.OK) {folder.Text=picker.SelectedPath; Run("Check");}
             }
         });
-        Note("Unofficial mod. UE4SS changes camera settings in memory. Using mods can cause a crash or an account ban. Close the game before installing or removing V6.15.7.",183,62,Color.SaddleBrown,10);
+        Note("Unofficial mod. UE4SS changes camera and visibility settings in memory. Using mods can cause a crash or an account ban. Close the game before installing or removing V6.16.4.",183,62,Color.SaddleBrown,10);
         ActionButton("Check",24,257,115,delegate {Run("Check");});
-        ActionButton("Remove V6.15.7",149,257,155,delegate {Run("Remove");});
+        ActionButton("Remove V6.16.4",149,257,155,delegate {Run("Remove");});
         var install=ActionButton("Install / update",396,257,200,delegate {Run("Install");});
         install.BackColor=Color.FromArgb(29,79,100);install.ForeColor=Color.White;install.FlatStyle=FlatStyle.Flat;
         status=Note("Choose a folder, then click Check.",313,70,Color.DarkSlateGray,10);
@@ -313,19 +321,19 @@ internal sealed class Setup : Form
             string win=CameraFiles.Resolve(folder.Text);
             if (!remove) CameraFiles.VerifyGame(win);
             var plan=CameraFiles.Plan(win,source,remove);
-            if (plan.Count==0) {status.Text=remove ? "V6.15.7 is already removed." : "V6.15.7 is installed and verified. No changes needed.";return;}
-            if (mode=="Check") {status.Text="Compatible build. Click Install / update to install V6.15.7 or upgrade V5, V6.14 or V6.14.1.";return;}
+            if (plan.Count==0) {status.Text=remove ? "V6.16.4 is already removed." : "V6.16.4 is installed and verified. No changes needed.";return;}
+            if (mode=="Check") {status.Text="Compatible build. Click Install / update for V6.16.4. You can upgrade from V5, V6.14, V6.14.1 or V6.15.7.";return;}
             CameraFiles.RequireClosed();
-            string prompt=remove ? "Remove only verified V6.15.7 files? The shared UE4SS loader and its viewport setting will remain."
-                : "Install V6.15.7 and any missing UE4SS files?\n\nThis enables the shared UE4SS viewport tick for flight and combat. Setup keeps a backup if it changes existing settings. Other mods may be affected.\n\nUsing mods carries an account-ban risk.";
+            string prompt=remove ? "Remove only verified V6.16.4 files? The shared UE4SS loader and its viewport setting will remain."
+                : "Install V6.16.4 and any missing UE4SS files?\n\nThis enables the shared UE4SS viewport tick for flight and combat. Setup keeps a backup if it changes existing settings. Other mods may be affected.\n\nUsing mods carries an account-ban risk.";
             if (MessageBox.Show(this,prompt+"\n\n"+win,Text,MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)!=DialogResult.Yes) return;
             CameraFiles.RequireClosed();
             if (!remove) CameraFiles.VerifyGame(win);
             plan=CameraFiles.Plan(win,source,remove);
             if (remove) CameraFiles.RemoveCamera(win,plan);
             else CameraFiles.CopyMissing(win,source,plan);
-            status.Text=remove ? "V6.15.7 removed. UE4SS remains installed. Your saved preferences are kept."
-                : "V6.15.7 installed and verified. Launch as usual and press Home in game.";
+            status.Text=remove ? "V6.16.4 removed. UE4SS remains installed. Your saved preferences are kept."
+                : "V6.16.4 installed and verified. Launch as usual and press Home in game.";
         } catch (Exception e) {
             status.Text="Setup stopped. See the message for details.";
             MessageBox.Show(this,e.Message,Text,MessageBoxButtons.OK,MessageBoxIcon.Information);
