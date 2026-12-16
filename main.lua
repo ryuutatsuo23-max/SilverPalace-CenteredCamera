@@ -90,7 +90,7 @@ end
 -- Startup always uses a third-person distance. The extra stop is session-only.
 local target,initial,sensitivity,enabled,active,maximum=800,800,2,1,1,800
 local allowFirst=0
-local panel,panelError=package.loadlib(dir.."\\menu-v614.dll","centered_menu")
+local panel,panelError=package.loadlib(dir.."\\menu-v6141.dll","centered_menu")
 local selected,open,homeKey,arrows,mouse=1,false,nil,nil,false
 -- Resolve the eight named vehicle camera states once. Fly IDs are not
 -- guessed from speed, a camera distance, or the order of the enum.
@@ -723,8 +723,8 @@ local function step(z,dir,level)
     local index=dir>0 and math.floor(offset)+1 or math.ceil(offset)-1
     return math.max(40,math.min(800,200+index*unit))
 end
-local function redraw(save,reset)
-    local reply=message(reset and 5 or save and 3 or 2)
+local function redraw(save,reset,styleDelta)
+    local reply=message(styleDelta and (styleDelta<0 and 8 or 9) or reset and 5 or save and 3 or 2)
     open=reply=="visible" or reply=="unsaved"
     if not open then mouse=false;once("menu could not display, check focus and borderless mode")
     elseif reply=="unsaved" then once("menu preferences could not be saved") end
@@ -1114,6 +1114,13 @@ local function switchLive(now)
     profile="unknown"
     nextScan,nextSample,settle,followup=0,0,now+0.35,now+1.25
 end
+-- Match the visual order. Row 4 is the original on-foot switch. The
+-- other profiles need their own header ID because row 4 is a setting.
+local menuOrder={
+    [0]={4,1,2,3,5,6,7,12},
+    [1]={11,1,2,3,4,5,6,7,12},
+    [2]={11,1,2,3,4,5,12}
+}
 local function menuInput(now)
     if not panel then return end
     if pc.bCinematicMode==true then closePanel();return end
@@ -1135,7 +1142,7 @@ local function menuInput(now)
         log(status=="moved" and "menu position saved" or "menu position save failed")
         return
     end
-    local row,action=status:match("^click (%d+) (%-?[01])$")
+    local row,action=status:match("^click (%d+) (%-?[012])$")
     local cursor=status=="mouse" or row~=nil
     if cursor~=mouse then
         mouse=cursor
@@ -1151,20 +1158,36 @@ local function menuInput(now)
     if row=="8" or row=="9" or row=="10" then switchTab(tonumber(row)-8);return end
     if not row and pc:WasInputKeyJustPressed(arrows.PageUp) then switchTab((tab+2)%3);return end
     if not row and pc:WasInputKeyJustPressed(arrows.PageDown) then switchTab((tab+1)%3);return end
-    local rows=tab==2 and 5 or 7
     if row then
-        if tonumber(row)<1 or tonumber(row)>rows then return end
-        selected=tonumber(row)
+        local id=tonumber(row)
+        if id==11 and tab==0 then id=4 end
+        if id~=11 and id~=12 and (id<1 or id>(tab==2 and 5 or 7)) then return end
+        -- A single click can go directly from the first to the third choice.
+        if math.abs(tonumber(action))==2 and id~=3 and not (tab==0 and id==5 or tab==1 and id==6) then return end
+        selected=id
         log(("menu click row=%d change=%s"):format(selected,action))
         if action=="0" then redraw(false);return end
-    elseif pc:WasInputKeyJustPressed(arrows.Up) then
-        selected=(selected-2)%rows+1;redraw(false);return
-    elseif pc:WasInputKeyJustPressed(arrows.Down) then
-        selected=selected%rows+1;redraw(false);return
+    else
+        local delta=pc:WasInputKeyJustPressed(arrows.Up) and -1 or pc:WasInputKeyJustPressed(arrows.Down) and 1
+        if delta then
+            local order=menuOrder[tab]
+            for i,id in ipairs(order) do
+                if selected==id then selected=order[(i-1+delta)%#order+1];break end
+            end
+            redraw(false);return
+        end
     end
     local direction=tonumber(action) or pc:WasInputKeyJustPressed(arrows.Left) and -1 or
         pc:WasInputKeyJustPressed(arrows.Right) and 1 or 0
     if direction==0 then return end
+    if selected==12 then redraw(false,false,direction);return end
+    if selected==11 or (tab==0 and selected==4) then
+        enabled=direction>0 and 1 or 0
+        switchLive(now)
+        redraw(true)
+        log(("menu mod enabled=%d active=%d"):format(enabled,active))
+        return
+    end
     if tab==2 then combatInput(direction);return end
     if tab==1 then mountInput(now,direction);return end
     local oldTarget,oldStart,oldStep,oldEnable,oldMax=target,initial,sensitivity,enabled,maximum
@@ -1176,7 +1199,6 @@ local function menuInput(now)
         if riding then footZoom=math.min(footZoom,maximum) else target=math.min(target,maximum) end
     elseif selected==2 then initial=math.min(maximum,step(initial,direction,2))
     elseif selected==3 then sensitivity=math.max(1,math.min(3,sensitivity+direction))
-    elseif selected==4 then enabled=direction>0 and 1 or 0
     elseif selected==5 then
         allowFirst=math.max(0,math.min(2,allowFirst+direction))
         if first.owner and not first.rider then
@@ -1196,7 +1218,7 @@ local function menuInput(now)
         if riding then footZoom=800 else leaveFirst(now,"reset");target=800 end
         initial,sensitivity,enabled,maximum,allowFirst,shoulder=800,2,1,800,0,0
     end
-    if selected==4 or reset then switchLive(now) end
+    if reset then switchLive(now) end
     if target~=oldTarget or oldShoulder~=shoulder then
         nextScan=0;settle=now+0.35;followup=now+1.25
         log(("menu target=%d lateral=%d"):format(target,lateral(target)))
@@ -2032,5 +2054,5 @@ local function tick()
     if failures>=5 then stopped=true;closePanel();log("disabled after repeated errors") end
 end
 local ok,handle=pcall(LoopInGameThreadAfterFrames,1,tick)
-if ok then log(("started v6.14 preview, wheel range 40..%d, target=%d active=%d sensitivity=%d firstPerson=%d shoulder=%d"):format(maximum,target,active,sensitivity,allowFirst,shoulder))
+if ok then log(("started v6.14.1 preview, wheel range 40..%d, target=%d active=%d sensitivity=%d firstPerson=%d shoulder=%d"):format(maximum,target,active,sensitivity,allowFirst,shoulder))
 else log("disabled: "..tostring(handle)) end

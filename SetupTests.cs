@@ -62,7 +62,7 @@ internal static class SetupTests
         CameraFiles.CopyMissing(win,source,CameraFiles.Plan(win,source,false));
         string preferences=Path.Combine(camera,"CenteredCamera-v6.ini");
         File.WriteAllText(preferences,"preserve");
-        string menu=Path.Combine(camera,"menu-v614.dll");
+        string menu=Path.Combine(camera,"menu-v6141.dll");
         string companion=Path.Combine(camera,"centered-v614.dll");
         if (Directory.Exists(Path.Combine(args[0],"v5"))) {
             string legacy=Path.Combine(win,CameraFiles.OldLibrary);
@@ -86,12 +86,33 @@ internal static class SetupTests
                   && File.ReadAllText(preferences)=="preserve","V5 upgrade");
             Console.WriteLine("Passed V5 upgrade, conflict handling and rollback.");
         }
+        if (Directory.Exists(Path.Combine(args[0],"v614"))) {
+            string previous=Path.Combine(win,CameraFiles.PreviousMenu);
+            File.Copy(Path.Combine(args[0],"v614","main.lua"),script,true);
+            File.Delete(menu);
+            File.WriteAllText(previous,"modified");
+            Reject(delegate {CameraFiles.Plan(win,source,false);},"changed V6.14 menu");
+            File.Copy(Path.Combine(args[0],"v614","menu-v614.dll"),previous,true);
+            Reject(delegate {CameraFiles.Plan(win,source,true);},"V6.14.1 removal over V6.14");
+            plan=CameraFiles.Plan(win,source,false);
+            Check(plan.Count==2,"upgrade from V6.14");
+            File.WriteAllText(list,"CameraUnlock : 1\r\n");
+            Reject(delegate {CameraFiles.CopyMissing(win,source,plan);},"late conflict during V6.14 upgrade");
+            Check(CameraFiles.Hash(script)==CameraFiles.PreviousDriverHash && CameraFiles.Hash(previous)==CameraFiles.PreviousMenuHash
+                  && !File.Exists(menu) && File.Exists(companion),"V6.14 rollback");
+            File.WriteAllText(list,"OtherMod : 1\r\nCameraUnlock : 0\r\n");
+            CameraFiles.CopyMissing(win,source,CameraFiles.Plan(win,source,false));
+            Check(!File.Exists(previous) && File.Exists(companion) && File.Exists(menu)
+                  && CameraFiles.Plan(win,source,false).Count==0 && CameraFiles.Hash(list)==hash
+                  && File.ReadAllText(preferences)=="preserve","V6.14 upgrade");
+            Console.WriteLine("Passed V6.14 upgrade, conflict handling and rollback.");
+        }
         string old=Path.Combine(camera,"main-v4.lua.bak");
         File.WriteAllText(old,"old");
         CameraFiles.RemoveCamera(win,CameraFiles.Plan(win,source,true));
         Check(!File.Exists(menu) && !File.Exists(companion) && File.ReadAllText(preferences)=="preserve"
               && !File.Exists(script) && !File.Exists(flag) && File.Exists(old) && File.Exists(dll)
-              && CameraFiles.Hash(list)==hash && CameraFiles.Plan(win,source,true).Count==0,"remove only V6.14");
+              && CameraFiles.Hash(list)==hash && CameraFiles.Plan(win,source,true).Count==0,"remove only V6.14.1");
         File.WriteAllText(Path.Combine(source,CameraFiles.Root,"enabled.txt"),"damaged");
         Reject(delegate {CameraFiles.Plan(win,source,false);},"damaged archive");
         Console.WriteLine("Passed GUI, folder, version, conflicts, rollback, clean install, repair, removal and damaged payload.");

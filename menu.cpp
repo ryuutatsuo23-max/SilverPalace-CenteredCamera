@@ -1,4 +1,4 @@
-// V6.7. Only the panel receives mouse messages, and only while Alt is held.
+// V6.14.1. Only the panel receives mouse messages, and only while Alt is held.
 // The game retains keyboard focus. No input hooks or polling thread.
 #define NOMINMAX
 #include <windows.h>
@@ -8,6 +8,12 @@
 #include <string>
 #include <cstdio>
 #include <cassert>
+#include <initializer_list>
+#pragma warning(push, 0)
+namespace Gdiplus { using std::min; using std::max; }
+#include <gdiplus.h>
+#pragma warning(pop)
+#pragma comment(lib,"gdiplus.lib")
 
 namespace {
 struct Values {
@@ -21,115 +27,29 @@ struct Values {
             battleZoom>=180 && battleZoom<=battleMax && mountMax>=200 && mountMax<=800 &&
             mountZoom>=200 && mountZoom<=mountMax && mountStep>=1 && mountStep<=3 &&
             (mountShoulder==0 || mountShoulder==1) && (mountFirst==0 || mountFirst==1) && lift>=1 && lift<=3 &&
-            row>=1 && row<=(tab==2?5:7) && maximum>=40 && maximum<=800 && start>=40 && start<=maximum &&
+            ((row>=1 && row<=(tab==2?5:7)) || row==11 || row==12) &&
+            maximum>=40 && maximum<=800 && start>=40 && start<=maximum &&
             (first>=0 && first<=2) && (shoulder==0 || shoulder==1) &&
             step>=1 && step<=3 && (enabled==0 || enabled==1) && (active==0 || active==1);
     }
 };
-constexpr int width=444,height=590,rowsTop=126,rowPitch=48;
-constexpr COLORREF ink=RGB(19,28,44), border=RGB(86,94,105), gold=RGB(246,205,136),
-    white=RGB(248,246,236), grey=RGB(184,197,213), teal=RGB(128,229,199);
-
-void box(HDC dc,int x,int y,int w,int h,COLORREF color,int radius=0) {
-    auto b=CreateSolidBrush(color);
-    auto old=SelectObject(dc,b);
-    auto pen=SelectObject(dc,GetStockObject(NULL_PEN));
-    if(radius) RoundRect(dc,x,y,x+w,y+h,radius,radius);
-    else Rectangle(dc,x,y,x+w+1,y+h+1);
-    SelectObject(dc,pen);SelectObject(dc,old);DeleteObject(b);
+#include "menu_view.h"
+constexpr int defaultStyle=2; // Compact
+int preference=defaultStyle,style=defaultStyle,width=ui::widths[defaultStyle],height=ui::heights[defaultStyle];
+ui::Regions regions;
+ULONG_PTR graphicsToken=0;
+bool startGraphics(){
+    if(graphicsToken)return true;
+    Gdiplus::GdiplusStartupInput input;
+    return Gdiplus::GdiplusStartup(&graphicsToken,&input,nullptr)==Gdiplus::Ok;
 }
-void text(HDC dc,int x,int y,int w,const std::wstring& s,int size,COLORREF color,
-          bool bold=false,UINT align=DT_LEFT) {
-    auto f=CreateFontW(-size,0,0,0,bold ? FW_SEMIBOLD : FW_NORMAL,FALSE,FALSE,FALSE,
-        DEFAULT_CHARSET,OUT_DEFAULT_PRECIS,CLIP_DEFAULT_PRECIS,ANTIALIASED_QUALITY,
-        DEFAULT_PITCH,L"Segoe UI");
-    auto old=SelectObject(dc,f);
-    SetTextColor(dc,color);
-    RECT r{x,y,x+w,y+size+12};
-    DrawTextW(dc,s.c_str(),-1,&r,DT_SINGLELINE|DT_VCENTER|DT_NOPREFIX|align);
-    SelectObject(dc,old); DeleteObject(f);
+void stopGraphics(){
+    if(graphicsToken)Gdiplus::GdiplusShutdown(graphicsToken);
+    graphicsToken=0;
 }
-void paint(HDC dc,const Values& v,bool error) {
-    SetBkMode(dc,TRANSPARENT);
-    box(dc,0,0,width,height,border);
-    box(dc,1,1,width-2,height-2,ink);
-    box(dc,25,24,3,44,gold);
-    text(dc,41,12,270,L"C E N T E R E D   C A M E R A",13,gold,true);
-    text(dc,40,33,280,L"Camera settings",26,white,true);
-    for(int col=0;col<2;++col)for(int row=0;row<3;++row)
-        box(dc,296+7*col,36+7*row,3,3,grey);
-    box(dc,328,29,92,32,RGB(34,54,66),16);
-    text(dc,328,31,92,v.active ? L"ACTIVE" : L"OFF",14,v.active?teal:grey,true,DT_CENTER);
-    const bool mount=v.tab==1,battle=v.tab==2;
-    constexpr const wchar_t* labels[]={L"On foot",L"Mount",L"Combat"};
-    for(int i=0;i<3;++i){
-        int x=16+140*i;
-        const bool current=i==v.tab;
-        box(dc,x,80,132,36,current?RGB(46,66,79):RGB(29,40,58),10);
-        text(dc,x,83,132,labels[i],16,current?gold:grey,true,DT_CENTER);
-        if(current)box(dc,x+17,113,98,2,gold);
-        if(i==v.riding && v.active)box(dc,x+10,95,7,7,teal,7);
-    }
-    const int limit=battle?v.battleMax:mount?v.mountMax:v.maximum;
-    const int start=battle?v.battleStart:mount?v.mountZoom:v.start;
-    const int step=battle?v.battleStep:mount?v.mountStep:v.step,low=battle?180:mount?200:40;
-    const wchar_t* names[]={L"Max zoom distance",battle?L"Starting zoom":mount?L"Mount zoom":L"Startup zoom",L"Wheel sensitivity",
-        battle?L"Custom combat zoom":mount?L"Shoulder camera":L"Camera mod",battle?L"Reset combat":mount?L"First-person zoom":L"First-person view",
-        mount?L"Rider view height":L"Shoulder camera",mount?L"Reset mount":L"Reset defaults"};
-    std::wstring options[]={std::to_wstring(limit),std::to_wstring(start),
-        step==1?L"Fine":step==2?L"Normal":L"Fast",(battle?v.battleOn:mount?v.mountShoulder:v.enabled)?L"On":L"Off",
-        battle?L"Reset":mount?(v.mountFirst?L"On":L"Off"):v.first==2?L"Body":v.first?L"Hidden":L"Off",
-        mount?(v.lift==1?L"Low":v.lift==2?L"Normal":L"High"):(v.shoulder?L"On":L"Off"),L"Reset"};
-    const int rows=battle?5:7;
-    for(int i=0;i<rows;++i){
-        int y=rowsTop+rowPitch*i;
-        bool selected=i+1==v.row;
-        if(selected){
-            box(dc,15,y,414,45,RGB(51,64,80),12);
-            box(dc,16,y+9,3,27,gold);
-        }
-        text(dc,30,y+7,215,names[i],18,selected?white:grey,true);
-        auto control=selected?RGB(76,88,103):RGB(38,52,71);
-        if(i==rows-1)box(dc,286,y+5,102,35,control,12);
-        text(dc,274,y+7,125,options[i],18,selected?gold:white,true,DT_CENTER);
-        if(i!=rows-1){
-            for(int x : {248,388}){
-                box(dc,x,y+5,36,35,control,10);
-                text(dc,x,y+2,36,x==248?L"\u2039":L"\u203a",26,selected?gold:white,true,DT_CENTER);
-            }
-        }
-        if(i<2){
-            box(dc,291,y+38,90,2,border);
-            box(dc,291,y+38,2+88*((i?start:limit)-low)/(800-low),2,selected?gold:teal);
-        }
-    }
-    if(battle){
-        const wchar_t* status[]={L"Waiting for combat",L"Combat detected",L"Game camera active",
-                                 L"Checking camera",L"Zoom confirmed"};
-        box(dc,16,374,412,76,RGB(29,40,58),12);
-        text(dc,30,380,237,L"CAMERA",13,grey,true);
-        text(dc,30,400,240,!v.active || !v.battleOn?L"Game camera active":status[v.battleState],17,
-             v.battleState==4 && v.active && v.battleOn?teal:white,true);
-        text(dc,278,380,124,L"SELECTED ZOOM",13,grey,true,DT_RIGHT);
-        text(dc,278,399,124,std::to_wstring(v.battleZoom),19,gold,true,DT_RIGHT);
-    }
-    const wchar_t* battleHints[]={L"Set the combat zoom limit (180–800).",L"Set your current and starting combat zoom.",
-        L"Choose Fine, Normal or Fast wheel steps.",L"Let the game handle zoom when switched off.",L"Reset only the Combat tab."};
-    const wchar_t* hints[]={L"Set how far the wheel can zoom out (40–800).",
-        L"Set the zoom for your next launch.",L"Choose Fine, Normal or Fast wheel steps.",
-        L"Use third person. Restart if prompted.",v.first==2?L"Look down to see your body. Scroll out to exit.":v.first?L"Body hidden. Choose Body to see your legs.":L"Choose Hidden or Body, then scroll past 40.",
-        L"Move the camera over your right shoulder.",L"Reset on-foot settings and menu position."};
-    const wchar_t* rideHints[]={L"Set the riding and flight limit (200–800).",
-        L"Set the starting zoom for riding and flying.",L"Choose Fine, Normal or Fast wheel steps.",
-        L"Use a shoulder view on land and in flight.",L"On land, scroll in once more at 200.",
-        L"Try High if the mount blocks your view.",L"Reset only the Mount tab."};
-    text(dc,24,465,398,error ? L"Save failed. Check folder permissions." : (battle?battleHints:mount?rideHints:hints)[v.row-1],
-        16,error?RGB(255,159,148):grey);
-    text(dc,24,491,398,error?L"Changes are temporary":v.enabled!=v.active?L"Restart pending":L"Preferences save automatically",14,
-         v.enabled!=v.active || error?gold:teal,true);
-    box(dc,24,526,396,1,border);
-    text(dc,24,533,396,L"Alt + click or drag      \u2191 \u2193 \u2190 \u2192   Adjust",14,white,true,DT_CENTER);
-    text(dc,24,556,396,L"PgUp / PgDn   Switch tabs       Home   Close",14,grey,true,DT_CENTER);
+int fit(int preferred,int cx,int cy){
+    if(cx>=ui::widths[preferred] && cy>=ui::heights[preferred])return preferred;
+    return cx>=ui::widths[2] && cy>=ui::heights[2]?2:-1;
 }
 extern "C" IMAGE_DOS_HEADER __ImageBase;
 std::wstring ini() {
@@ -161,6 +81,7 @@ std::string readPrefs() {
         auto n=static_cast<int>(GetPrivateProfileIntW(L"Camera",key,fallback,path.c_str()));
         return n>=lo && n<=hi?n:fallback;
     };
+    preference=read(L"Style",defaultStyle,0,2);
     posX=read(L"MenuX",-1,0,10000);
     posY=read(L"MenuY",-1,0,10000);
     if(posX<0 || posY<0) posX=posY=-1;
@@ -200,7 +121,7 @@ bool save(const Values& v) {
     auto content="[Camera]\r\nMaximum="+std::to_string(v.maximum)+"\r\nStartup="+std::to_string(v.start)+"\r\nSensitivity="+
         std::to_string(v.step)+"\r\nEnabled="+std::to_string(v.enabled)+
         "\r\nFirstPerson="+std::to_string(v.first>0)+"\r\nShowBody="+std::to_string(v.first==2)+"\r\nShoulder="+std::to_string(v.shoulder)+
-        "\r\nMenuX="+std::to_string(posX)+"\r\nMenuY="+std::to_string(posY)+"\r\n[Mount]\r\nMaximum="+std::to_string(v.mountMax)+
+        "\r\nStyle="+std::to_string(preference)+"\r\nMenuX="+std::to_string(posX)+"\r\nMenuY="+std::to_string(posY)+"\r\n[Mount]\r\nMaximum="+std::to_string(v.mountMax)+
         "\r\nZoom="+std::to_string(v.mountZoom)+"\r\nSensitivity="+std::to_string(v.mountStep)+
         "\r\nShoulder="+std::to_string(v.mountShoulder)+"\r\nFirstPerson="+std::to_string(v.mountFirst)+
         "\r\nHeight="+std::to_string(v.lift)+"\r\n[Combat]\r\nMaximum="+std::to_string(v.battleMax)+
@@ -219,20 +140,11 @@ HWND panel=nullptr,owner=nullptr;
 constexpr wchar_t panelClass[]=L"CenteredCamera.Preview67";
 HINSTANCE instance(){return reinterpret_cast<HINSTANCE>(&__ImageBase);}
 bool clickable=false,registered=false;
-struct Click {int row=0, direction=0;};
+using Click=ui::Action;
 Click pending{};
-int drawnTab=0;
-Click hit(int x,int y){
-    const int rows=drawnTab==2?5:7;
-    if(y>=80 && y<116) {
-        for(int i=0;i<3;++i)if(x>=16+140*i && x<148+140*i)return {8+i,0};
-        return {};
-    }
-    if(x<15 || x>=429 || y<rowsTop || y>=rowsTop+rowPitch*rows || (y-rowsTop)%rowPitch>=45)return {};
-    const int row=1+(y-rowsTop)/rowPitch;
-    if(row==rows)return {rows,x>=286 && x<388 ? 1:0};
-    return {row,x>=248 && x<284 ? -1 : x>=388 && x<424 ? 1:0};
-}
+int hover=-1,lastHover=-1;
+bool tracking=false;
+Click hit(int x,int y){return regions.at(x,y);}
 bool dragging=false;
 POINT grab{};
 ULONGLONG nextLayout=0;
@@ -268,7 +180,7 @@ LRESULT CALLBACK panelMessage(HWND window,UINT msg,WPARAM key,LPARAM coords){
     if(window==panel && clickable){
         POINT at{static_cast<short>(LOWORD(coords)),static_cast<short>(HIWORD(coords))};
         if(msg==WM_LBUTTONDOWN || msg==WM_LBUTTONDBLCLK){
-            if(at.y>=0 && at.y<76){
+            if(at.y>=0 && at.y<regions.header && !hit(at.x,at.y).row){
                 if(msg==WM_LBUTTONDBLCLK){
                     endDrag();posX=posY=-1;positionDirty=true;reposition();
                 }else{
@@ -276,6 +188,16 @@ LRESULT CALLBACK panelMessage(HWND window,UINT msg,WPARAM key,LPARAM coords){
                 }
             }else pending=hit(at.x,at.y);
             return 0;
+        }
+        if(msg==WM_MOUSELEAVE){tracking=false;hover=-1;}
+        if(msg==WM_MOUSEMOVE && !dragging){
+            if(!tracking){
+                TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT),TME_LEAVE,window,0};
+                tracking=TrackMouseEvent(&track)!=FALSE;
+            }
+            hover=regions.index(at.x,at.y);
+            bool dragZone=at.y>=0 && at.y<regions.header && hover<0;
+            SetCursor(LoadCursorW(nullptr,MAKEINTRESOURCEW(dragZone?32646:hover>=0?32649:32512)));
         }
         if(msg==WM_MOUSEMOVE && dragging){
             if(!(key&MK_LBUTTON))endDrag();
@@ -295,10 +217,12 @@ void hide(){
     endDrag();
     if(panel && IsWindow(panel) && GetWindow(panel,GW_OWNER)==owner) DestroyWindow(panel);
     panel=owner=nullptr;
-    clickable=false;pending={};
+    clickable=tracking=false;pending={};regions={};hover=lastHover=-1;
+    stopGraphics();
     if(registered && UnregisterClassW(panelClass,instance()))registered=false;
 }
-std::string pollPanel(){
+bool draw(const Values& v);
+std::string pollPanel(const Values& v){
 #ifdef MENU_TEST
     HWND foreground=testOwner;
     bool alt=testAlt;
@@ -310,17 +234,21 @@ std::string pollPanel(){
         hide();return "hidden";
     }
     if(alt!=clickable){
-        if(!alt)endDrag();
-        const auto style=GetWindowLongPtrW(panel,GWL_EXSTYLE);
-        if(!style || !SetWindowLongPtrW(panel,GWL_EXSTYLE,
-            alt?style&~static_cast<LONG_PTR>(WS_EX_TRANSPARENT):style|WS_EX_TRANSPARENT)){
+        if(!alt){endDrag();tracking=false;hover=-1;}
+        const auto flags=GetWindowLongPtrW(panel,GWL_EXSTYLE);
+        if(!flags || !SetWindowLongPtrW(panel,GWL_EXSTYLE,
+            alt?flags&~static_cast<LONG_PTR>(WS_EX_TRANSPARENT):flags|WS_EX_TRANSPARENT)){
             hide();return "hidden";
         }
         clickable=alt;
     }
     if(!dragging && GetTickCount64()>=nextLayout){
         nextLayout=GetTickCount64()+300;
-        reposition();
+        RECT client{};
+        if(!GetClientRect(owner,&client)){hide();return "hidden";}
+        if(fit(preference,client.right,client.bottom)!=style){
+            if(!draw(v))return "hidden";
+        }else reposition();
     }
     if(pending.row){
         const Click c=pending;pending={};
@@ -339,22 +267,24 @@ bool draw(const Values& v) {
        (owner && owner!=game)) {hide();return false;}
     RECT r{};
     POINT p{};
-    if(!GetClientRect(game,&r) || !ClientToScreen(game,&p) || r.right<500 || r.bottom<height) {hide();return false;}
+    if(!GetClientRect(game,&r) || !ClientToScreen(game,&p)) {hide();return false;}
+    int next=fit(preference,r.right,r.bottom);
+    if(next<0 || !startGraphics()) {hide();return false;}
+    if(style!=next){hover=lastHover=-1;pending={};endDrag();}
+    style=next;width=ui::widths[style];height=ui::heights[style];
     if(!panel || !IsWindow(panel)){
         if(!registered){
             WNDCLASSW cls{};
             cls.style=CS_DBLCLKS;
             cls.hInstance=instance();cls.lpszClassName=panelClass;cls.lpfnWndProc=panelMessage;
             cls.hCursor=LoadCursorW(nullptr,MAKEINTRESOURCEW(32512));
-            if(!RegisterClassW(&cls))return false;
+            if(!RegisterClassW(&cls)){hide();return false;}
             registered=true;
         }
         owner=game;
         panel=CreateWindowExW(WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_NOACTIVATE|WS_EX_TOOLWINDOW,
             panelClass,L"",WS_POPUP,0,0,width,height,owner,nullptr,instance(),nullptr);
         if(!panel){hide();return false;}
-        HRGN region=CreateRoundRectRgn(0,0,width+1,height+1,19,19);
-        if(region && !SetWindowRgn(panel,region,FALSE)) DeleteObject(region);
     }
     auto screen=GetDC(nullptr);
     auto dc=CreateCompatibleDC(screen);
@@ -362,7 +292,8 @@ bool draw(const Values& v) {
     bool ok=false;
     if(screen && dc && bmp) {
         auto old=SelectObject(dc,bmp);
-        paint(dc,v,failed);
+        ui::Menu(dc,regions,v,style,hover).render(failed);
+        lastHover=hover;
         POINT dest=placement(p,r),origin{};
         SIZE size{width,height};
         BLENDFUNCTION blend{AC_SRC_OVER,0,249,0};
@@ -372,7 +303,6 @@ bool draw(const Values& v) {
     if(bmp) DeleteObject(bmp);
     if(dc) DeleteDC(dc);
     if(screen) ReleaseDC(nullptr,screen);
-    if(ok)drawnTab=v.tab;
     if(!ok) hide();
 #ifndef MENU_TEST
     else ShowWindow(panel,SW_SHOWNOACTIVATE);
@@ -395,13 +325,30 @@ std::string request(int op,const Values& v) {
         if(!draw(v))return "hidden";
         return failed?"unsaved":"visible";
     }
+    if(op==8 || op==9){
+        RECT client{};
+        if(!panel || !GetClientRect(owner,&client)){hide();return "hidden";}
+        // Skip any layout too large for this window. A resize alone never
+        // changes the preferred layout stored on disk.
+        int direction=op==8?-1:1;
+        for(int i=1;i<=3;++i){
+            int option=(style+3+i*direction)%3;
+            if(fit(option,client.right,client.bottom)==option){
+                preference=option;break;
+            }
+        }
+        failed=!save(v);
+        if(!draw(v))return "hidden";
+        return failed?"unsaved":"visible";
+    }
     if(op==4){
-        auto result=pollPanel();
+        auto result=pollPanel(v);
         if(positionDirty && !dragging){
             failed=!save(v);positionDirty=false;
             if(panel && !draw(v))return "hidden";
             if(result=="mouse" || result=="visible")return failed?"move failed":"moved";
         }
+        if(panel && !dragging && hover!=lastHover && !draw(v))return "hidden";
         return result;
     }
     return "invalid";
@@ -411,6 +358,7 @@ std::string request(int op,const Values& v) {
 int main(){
     Values v{1,720,700,1,0,1,1,1};
     assert(regular(ini()));
+    assert(WritePrivateProfileStringW(L"Camera",L"Style",nullptr,ini().c_str()));
     assert(WritePrivateProfileStringW(L"Camera",L"Startup",L"680",ini().c_str()));
     assert(WritePrivateProfileStringW(L"Camera",L"Maximum",nullptr,ini().c_str()));
     assert(WritePrivateProfileStringW(L"Camera",L"FirstPerson",nullptr,ini().c_str()));
@@ -433,6 +381,7 @@ int main(){
     testOwner=CreateWindowExW(0,L"STATIC",L"",WS_POPUP,0,0,1280,720,
                               nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
     assert(testOwner && request(2,v)=="visible" && IsWindow(panel));
+    assert(preference==defaultStyle && style==2);
     assert(GetWindow(panel,GW_OWNER)==testOwner && !IsWindowVisible(panel));
     assert(request(4,v)=="visible" && (GetWindowLongPtrW(panel,GWL_EXSTYLE)&WS_EX_TRANSPARENT));
     SendMessageW(panel,WM_LBUTTONDOWN,0,MAKELPARAM(260,112));
@@ -445,27 +394,55 @@ int main(){
     assert(request(3,v)=="visible" && readMount()=="720 600 1 1 1 3" && readPrefs()=="800 2 1 800 0 0");
     v.mountZoom=760;assert(!save(v));v.mountZoom=600;
     v.lift=4;assert(!save(v));v.lift=3;
-    for(int tab=0;tab<=2;++tab){
-        SendMessageW(panel,WM_LBUTTONDOWN,0,MAKELPARAM(76+140*tab,95));
-        assert(request(4,v)=="click "+std::to_string(tab+8)+" 0" && !dragging);
+    auto click=[&](int row,int dir){
+        for(int i=0;i<regions.count;++i){
+            auto z=regions.buttons[i];
+            if(z.action.row!=row || z.action.direction!=dir)continue;
+            int x=z.area.x+z.area.w/2;
+            if(row<=6 && !dir && z.area.w>300)x=z.area.x+14;
+            SendMessageW(panel,WM_LBUTTONDOWN,0,MAKELPARAM(x,z.area.mid()));
+            return request(4,v);
+        }
+        return std::string("missing");
+    };
+    for(int pass=0;pass<3;++pass){
+        int k=(defaultStyle+pass)%3;
+        assert(style==k && fit(k,width,height)==k);
+        for(int tab=0;tab<3;++tab){
+            v.tab=tab;v.row=1;assert(request(2,v)=="visible");
+            assert(click(8+tab,0)=="click "+std::to_string(tab+8)+" 0");
+            assert(click(11,-1)=="click 11 -1" && !dragging);
+            assert(click(1,-1)=="click 1 -1" && click(2,1)=="click 2 1");
+            assert(click(3,0)=="click 3 0");
+            assert(click(3,tab==1?2:1)==(tab==1?"click 3 2":"click 3 1"));
+            assert(click(tab==2?5:7,1)==(tab==2?"click 5 1":"click 7 1"));
+            if(tab==0)assert(click(5,2)=="click 5 2" && click(6,1)=="click 6 1");
+            if(tab==1)assert(click(6,-2)=="click 6 -2" && click(5,-1)=="click 5 -1");
+            if(tab==2)assert(click(4,-1)=="click 4 -1");
+            assert(!hit(-1,15).row && !hit(width,0).row && !hit(width/2,height-10).row);
+        }
+        assert(click(12,1)=="click 12 1");
+        v.row=12;
+        assert(request(9,v)=="visible" && style==(k+1)%3);
+        assert(request(8,v)=="visible" && style==k);
+        assert(request(9,v)=="visible" && style==(k+1)%3);
+        v.row=1;
+        assert(readPrefs()=="800 2 1 800 0 0" && preference==style);
     }
-    assert(hit(151,96).row==0 && hit(290,96).row==0 && hit(114,120).row==0);
+    assert(request(9,v)=="visible" && style==0);
+    for(int cx:{500,1280}){
+        assert(SetWindowPos(testOwner,nullptr,0,0,cx,cx==500?500:720,SWP_NOZORDER|SWP_NOACTIVATE));
+        nextLayout=0;
+        assert(request(4,v)=="mouse" && style==(cx==500?2:0) && preference==0);
+    }
+    assert(fit(1,500,500)==2 && fit(0,420,470)<0);
     assert(request(7,v)=="800 420 2 1");
     v.tab=2;v.battleMax=640;v.battleStart=580;v.battleStep=3;v.battleOn=0;
     assert(request(3,v)=="visible" && request(7,v)=="640 580 3 0" && readMount()=="720 600 1 1 1 3");
-    assert(hit(310,rowsTop+4*rowPitch+10).direction==1 && !hit(310,rowsTop+5*rowPitch+10).row);
     v.battleZoom=660;assert(!save(v));v.battleZoom=580;
     v.battleOn=1;v.battleState=1;
     v.row=6;assert(!save(v));v.row=1;
     v.tab=0;assert(request(2,v)=="visible");
-    for(int row=1;row<=7;++row){
-        const int y=rowsTop+22+rowPitch*(row-1);
-        for(int dir=-1;dir<=1;++dir){
-            SendMessageW(panel,WM_LBUTTONDOWN,0,MAKELPARAM(dir==0?100:dir<0?260:row==7?330:410,y));
-            assert(request(4,v)=="click "+std::to_string(row)+" "+std::to_string(row==7 && dir<0?0:dir));
-            assert(request(4,v)=="mouse");
-        }
-    }
     // Click through the title, drag without activating the window and save
     // only after release. A new menu should reopen at the same relative point.
     SendMessageW(panel,WM_LBUTTONDOWN,0,MAKELPARAM(40,40));
@@ -498,26 +475,48 @@ int main(){
     assert(request(1,v)=="closed" && !panel && !registered);
     assert(request(2,v)=="visible" && request(1,v)=="closed");
     DestroyWindow(testOwner);
-    auto dc=CreateCompatibleDC(nullptr);
-    BITMAPINFO info{};
-    info.bmiHeader={sizeof(BITMAPINFOHEADER),width,height,1,32,BI_RGB,0,0,0,0,0};
-    void* bits=nullptr;
-    auto bmp=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
-    assert(dc && bmp && bits);
-    auto old=SelectObject(dc,bmp);
-    for(int i=7;i>=1;--i){v.row=i;paint(dc,v,false);}
-    v.row=5;v.first=2;
-    for(int tab=0;tab<=2;++tab){
-    v.tab=tab;v.riding=tab;v.row=tab==2?2:5;paint(dc,v,false);
-    GdiFlush();
-    constexpr DWORD offset=sizeof(BITMAPFILEHEADER)+sizeof(BITMAPINFOHEADER);
-    BITMAPFILEHEADER head{0x4D42,offset+width*height*4,0,0,offset};
-    FILE* out=nullptr;
-    assert(fopen_s(&out,tab==2?"combat-preview.bmp":tab?"mount-preview.bmp":"menu-preview.bmp","wb")==0);
-    fwrite(&head,sizeof(head),1,out);fwrite(&info.bmiHeader,sizeof(info.bmiHeader),1,out);
-    fwrite(bits,4,width*height,out);fclose(out);
+    assert(startGraphics());
+    v={1,800,800,2,1,1,2,0};
+    v.mountZoom=800;v.mountFirst=1;v.battleStart=800;v.battleZoom=800;
+    for(int k=0;k<3;++k){
+        width=ui::widths[k];height=ui::heights[k];
+        auto dc=CreateCompatibleDC(nullptr);
+        BITMAPINFO info{};
+        info.bmiHeader={sizeof(BITMAPINFOHEADER),width,height,1,32,BI_RGB,0,0,0,0,0};
+        void* bits=nullptr;
+        auto bmp=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&bits,nullptr,0);
+        assert(dc && bmp && bits);
+        auto old=SelectObject(dc,bmp);
+        for(int tab=0;tab<3;++tab){
+            v.tab=tab;v.riding=tab;
+            for(int row=tab==2?5:7;row>=1;--row){
+                v.row=row;
+                ui::Menu(dc,regions,v,k,-1).render(false);
+                for(int i=0;i<regions.count;++i){
+                    auto a=regions.buttons[i].area;
+                    assert(a.x>=0 && a.y>=0 && a.right()<=width && a.y+a.h<=height);
+                }
+            }
+            for(int extra:{11,12}){
+                v.row=extra;
+                ui::Menu(dc,regions,v,k,-1).render(false);
+            }
+            v.row=tab==2?4:tab==1?6:5;
+            ui::Menu(dc,regions,v,k,-1).render(false);
+            GdiFlush();
+            constexpr DWORD offset=sizeof(BITMAPFILEHEADER)+sizeof(BITMAPINFOHEADER);
+            BITMAPFILEHEADER head{0x4D42,offset+DWORD(width*height*4),0,0,offset};
+            FILE* out=nullptr;
+            std::string name=std::string(tab==2?"combat":tab?"mount":"menu")+"-preview"+(k==0?"":k==1?"-ivory":"-compact")+".bmp";
+            assert(fopen_s(&out,name.c_str(),"wb")==0);
+            fwrite(&head,sizeof(head),1,out);fwrite(&info.bmiHeader,sizeof(info.bmiHeader),1,out);
+            fwrite(bits,4,width*height,out);fclose(out);
+            v.enabled=0;ui::Menu(dc,regions,v,k,-1).render(false);
+            v.enabled=1;ui::Menu(dc,regions,v,k,-1).render(true);
+        }
+        SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);
     }
-    SelectObject(dc,old);DeleteObject(bmp);DeleteDC(dc);
+    stopGraphics();
     puts("Menu rendering, clicks, drag, persistence, position reset and bounds checks passed");
 }
 #else

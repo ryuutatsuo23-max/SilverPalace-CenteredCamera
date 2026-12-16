@@ -9,7 +9,7 @@ import zipfile
 
 ROOT = Path(__file__).absolute().parent
 BUILD = ROOT / "build"
-NAME = "CenteredCamera-V6.14-Install.zip"
+NAME = "CenteredCamera-V6.14.1-Install.zip"
 MOD = "Files/ue4ss/Mods/CenteredCamera/"
 
 
@@ -33,7 +33,7 @@ def payload():
         "Files/ue4ss/LICENSE": "runtime/LICENSE",
         "Files/ue4ss/UE4SS-settings.ini": "UE4SS-settings.ini",
         MOD + "Scripts/main.lua": "main.lua",
-        MOD + "menu-v614.dll": "build/menu-v614.dll",
+        MOD + "menu-v6141.dll": "build/menu-v6141.dll",
         MOD + "enabled.txt": "enabled.txt",
         MOD + "centered-v614.dll": "build/centered-v614.dll",
     }
@@ -42,7 +42,7 @@ def payload():
     return data
 
 
-def archive(data, name, v5=None):
+def archive(data, name, v5=None, v614=None):
     out = target(name)
     with tempfile.TemporaryDirectory(dir=BUILD, prefix="camera-test-") as work:
         work = Path(work)
@@ -70,6 +70,14 @@ def archive(data, name, v5=None):
             with zipfile.ZipFile(v5) as old:
                 for file in ("Scripts/main.lua", "centered-v5.dll"):
                     (legacy / Path(file).name).write_bytes(old.read(MOD + file))
+        if v614:
+            if digest(Path(v614).read_bytes()) != "e10aa496a8f2ca9ba5eb060494bb27843aeee710cfa10514c548708e0549c994":
+                raise ValueError("Expected the original v6.14.0 installer ZIP")
+            previous = work / "v614"
+            previous.mkdir()
+            with zipfile.ZipFile(v614) as old:
+                for file in ("Scripts/main.lua", "menu-v614.dll"):
+                    (previous / Path(file).name).write_bytes(old.read(MOD + file))
         subprocess.run(args, check=True, cwd=BUILD)
         os.replace(temp, out)
     checksum = f"{digest(out.read_bytes())}  {name}\n"
@@ -78,4 +86,4 @@ def archive(data, name, v5=None):
 
 
 if __name__ == "__main__":
-    archive(payload(), NAME, sys.argv[1] if len(sys.argv) > 1 else None)
+    archive(payload(), NAME, *sys.argv[1:])

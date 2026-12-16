@@ -211,7 +211,7 @@ package.loadlib=function(path,name)
             return result
         end
     end
-    assert(path:match("CenteredCamera\\menu%-v614%.dll$"))
+    assert(path:match("CenteredCamera\\menu%-v6141%.dll$"))
     if unavailable then return nil,"missing test panel" end
     return function(op,row,zoom,start,level,enabled,active,first,shoulder,tab,riding,mmax,mzoom,mstep,mside,mfirst,lift,bmax,bstart,bstep,bon,state,current)
         if op==7 then return battlePrefs end
@@ -219,6 +219,10 @@ package.loadlib=function(path,name)
         if op==0 then return prefs end
         if op==1 then visible=false;return "closed" end
         if op==4 then return lostFocus and "hidden" or click or (alt and "mouse" or "visible") end
+        if op==8 or op==9 then
+            style=((style or 2)+(op==9 and 1 or -1))%3
+            op=3
+        end
         assert(op==2 or op==3 or op==5)
         visible=true; screen={row=row,zoom=zoom,start=start,level=level,enabled=enabled,active=active,first=first,shoulder=shoulder,
             tab=tab,riding=riding,mmax=mmax,mzoom=mzoom,mstep=mstep,mside=mside,mfirst=mfirst,lift=lift,
@@ -334,7 +338,8 @@ key("Down");key("Left");assert(prefs=="720 1 1 760 0 0")
 frame(.02,1);check(740);assert(screen.zoom==760)
 key("Right");key("Right");assert(prefs=="720 3 1 760 0 0")
 frame(.02,1);check(680)
-key("Down");key("Left");assert(screen.active==1 and prefs=="720 3 0 760 0 0")
+for _,row in ipairs({5,6,7,12,4}) do key("Down");assert(screen.row==row) end
+key("Left");assert(screen.active==1 and prefs=="720 3 0 760 0 0")
 key("Home");assert(not visible)
 speed=701;frame(1);check(680)
 key("Home");lostFocus=true;frame(1);assert(not visible)
@@ -346,6 +351,27 @@ assert(visible and screen.row==4 and screen.active==0 and screen.start==720)
 key("Right");assert(prefs=="720 3 1 760 0 0")
 frame(1);assert(#calls>0 and screen.active==1);check(720)
 ''')
+# Exercise direct option jumps, the shared toggle and style changes through
+# the same message protocol as the native click tests.
+launch().execute("""
+alternate=true;noMovement=true
+frame(1);frame(.6);key("Home")
+tap(5,2);assert(screen.first==2);tap(5,-2);assert(screen.first==0)
+tap(3,1);tap(3,-2);assert(screen.level==1)
+tap(1,-2);assert(screen.zoom==800)
+tap(9,0);tap(6,-2);assert(screen.lift==1)
+tap(6,2);assert(screen.lift==3)
+for _,tab in ipairs({1,2,0}) do
+    tap(tab+8,0)
+    local saved=prefs..mountPrefs..battlePrefs
+    tap(12,1);assert(style==0 and screen.tab==tab and screen.row==12)
+    key("Left");assert(style==2 and prefs..mountPrefs..battlePrefs==saved)
+    key("Down");assert(screen.row==(tab==0 and 4 or 11))
+    tap(11,-1);assert(screen.tab==tab and screen.active==0 and screen.enabled==0)
+    key("Right");frame(.7);assert(screen.tab==tab and screen.active==1 and screen.enabled==1)
+    assert(prefs..mountPrefs..battlePrefs==saved)
+end
+""")
 for count in (85,87):
     preview=launch("440 2 1 800 2 0")
     preview.globals().footEntries=count
@@ -381,6 +407,27 @@ for condition in ("remote=true","external=true","unknown=true",
 print("Live toggle, saved zoom, rejected restores, owner checks and restart fallback passed")
 # Active, previously visited and brand new owners while Off. A switch
 # must not turn default gameplay into another stream of camera edits.
+# Exercise direct option jumps, the shared toggle and style changes through
+# the same message protocol as the native click tests.
+launch().execute("""
+alternate=true;noMovement=true
+frame(1);frame(.6);key("Home")
+tap(5,2);assert(screen.first==2);tap(5,-2);assert(screen.first==0)
+tap(3,1);tap(3,-2);assert(screen.level==1)
+tap(1,-2);assert(screen.zoom==800)
+tap(9,0);tap(6,-2);assert(screen.lift==1)
+tap(6,2);assert(screen.lift==3)
+for _,tab in ipairs({1,2,0}) do
+    tap(tab+8,0)
+    local saved=prefs..mountPrefs..battlePrefs
+    tap(12,1);assert(style==0 and screen.tab==tab and screen.row==12)
+    key("Left");assert(style==2 and prefs..mountPrefs..battlePrefs==saved)
+    key("Down");assert(screen.row==(tab==0 and 4 or 11))
+    tap(11,-1);assert(screen.tab==tab and screen.active==0 and screen.enabled==0)
+    key("Right");frame(.7);assert(screen.tab==tab and screen.active==1 and screen.enabled==1)
+    assert(prefs..mountPrefs..battlePrefs==saved)
+end
+""")
 for count in (85,87):
     for on_mount in (False,True):
         preview=launch("440 2 1 800 2 0")
@@ -431,9 +478,10 @@ print("Four character switches, mounted Off, dismounted Off and return while dis
 again = launch(off.globals().prefs)
 again.execute('''
 frame(1);frame(.02);check(720)
-key("Home");key("Up");assert(screen.row==7)
+key("Home");key("Up");assert(screen.row==4)
+key("Up");assert(screen.row==12);key("Up");assert(screen.row==7)
 key("Right");check(800);assert(prefs=="800 2 1 800 0 0")
-key("Down");key("Down");noWrite=true;key("Left")
+key("Down");key("Down");key("Down");key("Down");noWrite=true;key("Left")
 assert(prefs=="800 2 1 800 0 0" and table.concat(events):find("could not be saved"))
 ''')
 launch().execute('''
@@ -1323,7 +1371,8 @@ applied(1);assert(body.bHiddenInGame)
 fight_menu=launch("560 2 1 800 1 0")
 fight_menu.execute(fight + '''
 key("Home");tap(10,0);assert(screen.tab==2 and screen.state==0 and screen.current==420)
-key("Up");assert(screen.row==5);key("Down");assert(screen.row==1)
+for _,row in ipairs({11,12,5}) do key("Up");assert(screen.row==row) end
+for _,row in ipairs({12,11,1}) do key("Down");assert(screen.row==row) end
 key("PageDown");assert(screen.tab==0);key("PageUp");assert(screen.tab==2)
 tap(1,-1);tap(2,1);tap(3,1)
 assert(battlePrefs=="760 440 3 1" and prefs=="560 2 1 800 1 0" and mountPrefs=="800 480 2 0 0 3")
@@ -1507,4 +1556,4 @@ assert(table.concat(events):find("baseline measurement unavailable",1,true))
 launch(baseline.globals().prefs).execute("frame(1);frame(.02);check(800)")
 launch(mode="error").execute('assert(not tick and #calls==0)')
 print("Baseline one launch, no camera writes, menu status, failed reads and return to On passed")
-print("V5 and V6.14 controls, flight settings, landing, cancellation, fallback and on-foot recovery passed")
+print("V5 and V6.14.1 controls, flight settings, landing, cancellation, fallback and on-foot recovery passed")
