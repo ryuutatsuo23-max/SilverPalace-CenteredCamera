@@ -2,17 +2,25 @@
 
 Keep your character centered and your chosen zoom when you walk, sprint or stop. Press **Home** to set up separate views for **On foot**, **Mount** and **Combat**.
 
-**[Download V6.14.1 for Windows x64](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/releases/download/v6.14.1/CenteredCamera-V6.14.1-Install.zip)** · [Release notes](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/releases/tag/v6.14.1) · [Report a problem](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/issues/new?template=camera.md)
+**[Download V6.15.7 for Windows x64](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/releases/download/v6.15.7/CenteredCamera-V6.15.7-Install.zip)** · [Release notes](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/releases/tag/v6.15.7) · [Report a problem](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/issues/new?template=camera.md)
 
 Tested on **Silver Palace Global 1.0.1.8** with Aurora. This unofficial, unsigned mod uses UE4SS to change the camera in memory. Crashes and account bans are possible.
+
+## New in V6.15.7
+
+- Zoom from **200 to 800** while boosting in flight. You can keep turning as you scroll.
+- After switching characters, the camera eases back to center. When combat ends, it returns smoothly to your on-foot zoom. The game still handles aiming and Ultimate animations.
+- Want to see your character at close range? Turn on **On foot → Keep visible up close**. It starts off and applies to third person.
 
 ## Install or update
 
 1. Close the game. Disable the separate CameraUnlock mod if you use it.
-2. Extract **CenteredCamera-V6.14.1-Install.zip** outside the game folder. Keep **Setup.exe** and **Files** together.
+2. Extract **CenteredCamera-V6.15.7-Install.zip** outside the game folder. Keep **Setup.exe** and **Files** together.
 3. Run **Setup.exe**, check the game folder and click **Install / update**. Launch the game as usual.
 
-UE4SS is included. Setup recognizes unmodified V5 and V6.14 installs and keeps your settings. If it finds a modified camera script or a conflicting loader, stop and check the file before continuing.
+UE4SS is included. Setup upgrades standard V5, V6.14 and V6.14.1 installs and keeps your preferences. If Setup flags a conflict, check the file before continuing.
+
+**Using other mods?** Setup enables the shared UE4SS viewport tick for flight and combat. It backs up recognized settings before changing them and stops on unknown settings. [How to restore the previous setting](PackageReadme.txt)
 
 ## Choose your menu
 
@@ -29,13 +37,11 @@ UE4SS is included. Setup recognizes unmodified V5 and V6.14 installs and keeps y
 
 ## Known issues
 
-**Fast flight** can hold the old zoom during a boost. Pick your zoom before boosting or briefly release boost until the camera catches up. You can do this with stamina left.
-
-First person and combat are experimental. A collar may appear when sprinting in Body view. Try Hidden if clothing gets in the way. Your character can drift off center in combat. Combat detection can miss a fight. Ultimates and cutscenes can take over the camera.
+Walls and tight spaces can move the camera closer. Combat detection and first person are experimental. A skill or cutscene can take over, and the mod may miss a fight. In **Body** view you might see your collar when starting or stopping a sprint. Try **Hidden** if it gets in the way.
 
 ## After a game update
 
-Run **Check** before playing. If the game build has changed, **Check** leaves the existing mod in place. Close the game, choose **Remove V6.14.1** and wait for a compatible release. Removal keeps your preferences and the shared UE4SS loader.
+Run **Check** before playing. If the game build has changed, **Check** leaves the existing mod in place. Close the game, choose **Remove V6.15.7** and wait for a compatible release. Removal keeps your preferences, the shared UE4SS loader and its settings.
 
 [Controls and full removal](PackageReadme.txt) · [Verify or build from source](BUILD.md) · [MIT license](LICENSE)
 

@@ -15,7 +15,8 @@ Include the last few actions before the problem. Does it happen every time?
 - Selected zoom, shoulder setting and first-person mode
 - Menu status if you switched the mod off or on
 
-For flight, does releasing boost with stamina left change the view?
-For combat, did you switch characters or use an Ultimate?
+For flight, were you turning, releasing boost or running out of stamina?
+For combat, did you aim, switch characters, use an Ultimate or leave combat?
+If it jumped, what were your combat and on-foot zoom distances?
 
 A short SFW clip or screenshot helps. Please hide your UID and other personal details. Avoid posting full logs or crash dumps.
