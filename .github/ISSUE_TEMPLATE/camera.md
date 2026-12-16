@@ -15,6 +15,7 @@ Include the last few actions before the problem. Does it happen every time?
 - Selected zoom, shoulder setting and first-person mode
 - Menu status if you switched the mod off or on
 
+For fading or stutters, was Censor on or off? What was close to the camera, and did switching Censor change the result?
 For flight, were you turning, releasing boost or running out of stamina?
 For combat, did you aim, switch characters, use an Ultimate or leave combat?
 If it jumped, what were your combat and on-foot zoom distances?
