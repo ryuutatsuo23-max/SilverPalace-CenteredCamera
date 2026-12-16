@@ -28,7 +28,7 @@ struct Values {
             battleZoom>=180 && battleZoom<=battleMax && mountMax>=200 && mountMax<=800 &&
             mountZoom>=200 && mountZoom<=mountMax && mountStep>=1 && mountStep<=3 &&
             (mountShoulder==0 || mountShoulder==1) && (mountFirst==0 || mountFirst==1) && lift>=1 && lift<=3 &&
-            ((row>=1 && row<=(tab==2?5:7)) || row==11 || row==12 || (tab==0 && row==13)) &&
+            ((row>=1 && row<=(tab==2?5:7)) || row==11 || row==12 || row==13) &&
             (keepVisible==0 || keepVisible==1) && visibilityState>=0 && visibilityState<=4 &&
             maximum>=40 && maximum<=800 && start>=40 && start<=maximum &&
             (first>=0 && first<=2) && (shoulder==0 || shoulder==1) &&
@@ -426,11 +426,11 @@ int main(){
             assert(click(3,0)=="click 3 0");
             assert(click(3,tab==1?2:1)==(tab==1?"click 3 2":"click 3 1"));
             assert(click(tab==2?5:7,1)==(tab==2?"click 5 1":"click 7 1"));
+            assert(!v.keepVisible && click(13,-1)=="click 13 -1" && !dragging);
+            v.row=13;v.keepVisible=1;assert(request(2,v)=="visible" && click(13,1)=="click 13 1");
+            v.keepVisible=0;v.row=1;
             if(tab==0){
                 assert(click(5,2)=="click 5 2" && click(6,1)=="click 6 1");
-                assert(click(13,1)=="click 13 1");
-                v.row=13;v.keepVisible=1;assert(request(2,v)=="visible" && click(13,-1)=="click 13 -1");
-                v.keepVisible=0;v.row=1;
             }
             if(tab==1)assert(click(6,-2)=="click 6 -2" && click(5,-1)=="click 5 -1");
             if(tab==2)assert(click(4,-1)=="click 4 -1");
@@ -512,12 +512,12 @@ int main(){
                     assert(a.x>=0 && a.y>=0 && a.right()<=width && a.y+a.h<=height);
                 }
             }
-            for(int extra:{11,12}){
+            for(int extra:{11,12,13}){
                 v.row=extra;
                 ui::Menu(dc,regions,v,k,-1).render(false);
             }
             v.row=tab==2?4:tab==1?6:13;
-            v.visibilityState=1;
+            v.visibilityState=1;v.keepVisible=tab==1?0:1;
             ui::Menu(dc,regions,v,k,-1).render(false);
             GdiFlush();
             constexpr DWORD offset=sizeof(BITMAPFILEHEADER)+sizeof(BITMAPINFOHEADER);

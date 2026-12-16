@@ -17,7 +17,7 @@ struct Regions {
     Zone buttons[44]{};
     int count=0,header=0;
     void add(RectI r,int row,int direction=0){
-// Keep the assertion's diagnostic filename identical to the tested V6.15.1
+// Keep the assertion's diagnostic filename identical to the tested V6.16.4
 // menu DLL on every checkout. This string is never used to open a file.
 #line 20 "C:\\Dev\\Silver Palace\\CenteredCamera\\menu_view.h"
         assert(count<44);
@@ -188,27 +188,33 @@ struct Menu: Canvas {
             if(!compact)line(i+9*s,j,i,j+9*t,metal,182);
         }
     }
+    void toggleAt(int row,int left,int y,int width,const wchar_t* text,bool enabled,Tone tint){
+        bool selected=v.row==row || (row==master && v.tab==0 && v.row==4);
+        RectI box{left,y-17,width,34};
+        bool hot=button(box,row,enabled?-1:1);
+        fill(box,p.top);
+        if(hot || selected)fill(box,p.accent,32);
+        frame(box,selected||hot?p.accent:tint,hot||selected?255:125);
+        label({left+5,y-16,width-49,32},text,14,tint,1,true);
+        int k=box.right()-38;
+        disc(k,y,6,tint);disc(k+25,y,6,tint);fill({k,y-6,25,12},tint);
+        disc(k+(enabled?24:1),y,5,ivory?0xFFF7E6:0x172125);
+        if(!enabled)line(k+15,y,k+23,y,p.base);
+    }
     void heading(){
         int y=compact?32:ivory?40:43;
         hits.header=compact?56:ivory?67:76;
-        int tx=ivory?x:compact?55:89;
-        int key=right-106;
-        label({tx,y-20,key-tx-16,40},L"Camera settings",compact?23:29,p.body,0,compact,!compact);
-        for(int i=0;i<3;++i)for(int j=0;j<2;++j)disc(key-26+5*j,y-5+i*5,1,p.edge);
-        bool pending=v.enabled!=v.active;
-        bool selected=v.row==master || (v.tab==0 && v.row==4);
-        RectI toggle{key,y-17,106,34};
-        bool hot=button(toggle,master,v.enabled?-1:1);
-        Tone tint=pending?p.accent:v.active?p.good:p.muted;
-        fill(toggle,p.top);
-        if(hot || selected)fill(toggle,p.accent,32);
-        frame(toggle,selected||hot?p.accent:tint,hot||selected?255:125);
-        label({key+5,y-16,57,32},v.enabled?L"Mod on":L"Mod off",14,tint,1,true);
-        int k=key+68;
-        fill({k,y-6,26,12},tint,105);
-        disc(k,y,6,tint);disc(k+25,y,6,tint);fill({k,y-6,25,12},tint);
-        disc(k+(v.enabled?24:1),y,5,ivory?0xFFF7E6:0x172125);
-        if(!v.enabled)line(k+15,y,k+23,y,p.base);
+        int tx=ivory?x:compact?55:85;
+        int key=right-106, visibility=key-142;
+        label({tx,y-20,visibility-tx-16,40},L"Camera",compact?23:29,p.body,0,compact,!compact);
+        for(int i=0;i<3;++i)for(int j=0;j<2;++j)disc(visibility-14+5*j,y-5+i*5,1,p.edge);
+        // Preserve the saved KeepVisible flag. The Censor switch describes
+        // the game's fade, so its label, thumb and click target are inverted.
+        const bool censor=v.keepVisible==0;
+        Tone fadeTint=v.visibilityState>=2?p.accent:censor && v.active?p.good:p.muted;
+        toggleAt(13,visibility,y,135,censor?L"Censor on":L"Censor off",censor,fadeTint);
+        toggleAt(master,key,y,106,v.enabled?L"Mod on":L"Mod off",v.enabled!=0,
+            v.enabled!=v.active?p.accent:v.active?p.good:p.muted);
         if(ivory)line(x,67,right,67,p.edge,135);
         constexpr const wchar_t* labels[]={L"On foot",L"Mount",L"Combat"};
         for(int i=0;i<3;++i){
@@ -288,7 +294,7 @@ struct Menu: Canvas {
         int distance=battle?v.battleMax:mount?v.mountMax:v.maximum;
         int initial=battle?v.battleStart:mount?v.mountZoom:v.start;
         int step=battle?v.battleStep:mount?v.mountStep:v.step;
-        const int pitch=compact?(battle?42:36):battle?53:46;
+        const int pitch=compact?(mount?36:42):mount?46:53;
         int y=cy+(compact?28:34);
         section(cy,L"Z O O M",battle?L"180 – 800":mount?L"200 – 800":L"40 – 800");
         valueRow(y,1,L"Max zoom distance",distance);
@@ -314,7 +320,6 @@ struct Menu: Canvas {
         }else{
             valueRow(y,5,L"First person",v.first,L"Off|Hidden|Body");
             valueRow(y+pitch,6,L"Camera position",v.shoulder,L"Center|Shoulder");
-            valueRow(y+2*pitch,13,L"Keep visible up close",v.keepVisible,L"Off|On");
         }
     }
     const wchar_t* hint(){
@@ -328,11 +333,13 @@ struct Menu: Canvas {
         const wchar_t* fight[]={L"Set how far you can zoom out in a fight.",L"Set zoom for this fight and future fights.",foot[2],
             L"Use the game’s camera or your own zoom settings.",L"Reset only the Combat settings."};
         if(v.row==13){
-            if(v.visibilityState==2)return L"Fade settings unavailable. No changes made.";
+            if(!v.active)return L"Turn the mod on to use this setting.";
+            if(v.visibilityState==2)return L"Camera fade controls unavailable for this view.";
             if(v.visibilityState==3)return L"Another mod controls close-up visibility.";
-            if(v.visibilityState==4)return L"Fade settings changed. Paused until restart.";
-            if(v.visibilityState==0)return L"Checks visibility in third person on foot.";
-            return L"Stop your character fading in close third person.";
+            if(v.visibilityState==4)return L"Fade control paused. Check the log before retrying.";
+            if(battle)return L"This setting applies outside combat.";
+            return v.keepVisible?L"Off keeps characters visible. Scenery can fade."
+                                :L"On uses the game's normal character fading.";
         }
         if(v.row==master)return foot[3];
         if(v.row==styleButton)return L"Switch between Compact, Nocturne and Ivory.";

@@ -246,7 +246,7 @@ package.loadlib=function(path,name)
             return result
         end
     end
-    assert(path:match("CenteredCamera\\menu%-v6151%.dll$"))
+    assert(path:match("CenteredCamera\\menu%-v6164%.dll$"))
     if unavailable then return nil,"missing test panel" end
     return function(op,row,zoom,start,level,enabled,active,first,shoulder,tab,riding,mmax,mzoom,mstep,mside,mfirst,lift,bmax,bstart,bstep,bon,state,current,keep,support)
         if op==10 then return keepPref or "0" end
@@ -341,13 +341,14 @@ end
 '''
 
 
-def launch(prefs="800 2 1 800 0 0", unavailable=False, mount_prefs="800 480 2 0 0 3", mode=None, battle_prefs="800 420 2 1"):
+def launch(prefs="800 2 1 800 0 0", unavailable=False, mount_prefs="800 480 2 0 0 3", mode=None, battle_prefs="800 420 2 1", keep_pref="0"):
     env = LuaRuntime()
     env.execute(fixture)
     env.globals().mode = mode
     env.globals().battlePrefs = battle_prefs
     env.globals().mountPrefs = mount_prefs
     env.globals().prefs = prefs
+    env.globals().keepPref = keep_pref
     env.globals().unavailable = unavailable
     env.execute(mock)
     env.execute(driver, name=r"@D:\Mods\CenteredCamera\Scripts\main.lua")
@@ -375,7 +376,7 @@ key("Down");key("Left");assert(prefs=="720 1 1 760 0 0")
 frame(.02,1);check(740);assert(screen.zoom==760)
 key("Right");key("Right");assert(prefs=="720 3 1 760 0 0")
 frame(.02,1);check(680)
-for _,row in ipairs({5,6,13,7,12,4}) do key("Down");assert(screen.row==row) end
+for _,row in ipairs({5,6,7,12,13,4}) do key("Down");assert(screen.row==row) end
 key("Left");assert(screen.active==1 and prefs=="720 3 0 760 0 0")
 key("Home");assert(not visible)
 speed=701;frame(1);check(680)
@@ -403,7 +404,7 @@ for _,tab in ipairs({1,2,0}) do
     local saved=prefs..mountPrefs..battlePrefs
     tap(12,1);assert(style==0 and screen.tab==tab and screen.row==12)
     key("Left");assert(style==2 and prefs..mountPrefs..battlePrefs==saved)
-    key("Down");assert(screen.row==(tab==0 and 4 or 11))
+    key("Down");assert(screen.row==13);key("Down");assert(screen.row==(tab==0 and 4 or 11))
     tap(11,-1);assert(screen.tab==tab and screen.active==0 and screen.enabled==0)
     key("Right");frame(.7);assert(screen.tab==tab and screen.active==1 and screen.enabled==1)
     assert(prefs..mountPrefs..battlePrefs==saved)
@@ -459,7 +460,7 @@ for _,tab in ipairs({1,2,0}) do
     local saved=prefs..mountPrefs..battlePrefs
     tap(12,1);assert(style==0 and screen.tab==tab and screen.row==12)
     key("Left");assert(style==2 and prefs..mountPrefs..battlePrefs==saved)
-    key("Down");assert(screen.row==(tab==0 and 4 or 11))
+    key("Down");assert(screen.row==13);key("Down");assert(screen.row==(tab==0 and 4 or 11))
     tap(11,-1);assert(screen.tab==tab and screen.active==0 and screen.enabled==0)
     key("Right");frame(.7);assert(screen.tab==tab and screen.active==1 and screen.enabled==1)
     assert(prefs..mountPrefs..battlePrefs==saved)
@@ -516,7 +517,7 @@ again = launch(off.globals().prefs)
 again.execute('''
 frame(1);frame(.02);check(720)
 key("Home");key("Up");assert(screen.row==4)
-key("Up");assert(screen.row==12);key("Up");assert(screen.row==7)
+key("Up");assert(screen.row==13);key("Up");assert(screen.row==12);key("Up");assert(screen.row==7)
 key("Right");check(800);assert(prefs=="800 2 1 800 0 0")
 key("Down");key("Down");key("Down");key("Down");noWrite=true;key("Left")
 assert(prefs=="800 2 1 800 0 0" and table.concat(events):find("could not be saved"))
@@ -1408,8 +1409,8 @@ applied(1);assert(body.bHiddenInGame)
 fight_menu=launch("560 2 1 800 1 0")
 fight_menu.execute(fight + '''
 key("Home");tap(10,0);assert(screen.tab==2 and screen.state==0 and screen.current==420)
-for _,row in ipairs({11,12,5}) do key("Up");assert(screen.row==row) end
-for _,row in ipairs({12,11,1}) do key("Down");assert(screen.row==row) end
+for _,row in ipairs({11,13,12,5}) do key("Up");assert(screen.row==row) end
+for _,row in ipairs({12,13,11,1}) do key("Down");assert(screen.row==row) end
 key("PageDown");assert(screen.tab==0);key("PageUp");assert(screen.tab==2)
 tap(1,-1);tap(2,1);tap(3,1)
 assert(battlePrefs=="760 440 3 1" and prefs=="560 2 1 800 1 0" and mountPrefs=="800 480 2 0 0 3")
@@ -1597,7 +1598,7 @@ assert(table.concat(events):find("baseline measurement unavailable",1,true))
 launch(baseline.globals().prefs).execute("frame(1);frame(.02);check(800)")
 launch(mode="error").execute('assert(not tick and #calls==0)')
 print("Baseline one launch, no camera writes, menu status, failed reads and return to On passed")
-print("V5 and V6.15.7 controls, flight settings, landing, cancellation, fallback and on-foot recovery passed")
+print("V5 and V6.16 controls, flight settings, landing, cancellation, fallback and on-foot recovery passed")
 
 # V6.15 routes. Keep ownership, cinematic gates and collision separate
 # from native geometry tests. Each command is for exactly one viewport.
@@ -1986,24 +1987,698 @@ lateRequest=nil;frame(.015)
 assert(not lateRequest and requested==0)
 """)
 print("V6.15.7 verified post-aim and normal exits at 30/60/75/120/165 fps and first-tick restore ordering passed")
-for result, status in (("ready",1),("external",3),("unavailable FadeCurve",2),("conflict",4)):
-    env=launch("120 2 1 800 2 0")
-    env.globals().visibilityResult=result
-    env.globals().expected=status
-    env.execute("""
-    frame(1);frame(.2);key("Home")
-    assert(screen.keep==0 and screen.support==expected and not enabledCalls)
-    tap(13,1)
-    if expected==1 then
-        assert(screen.keep==1 and keepPref=="1" and lastVisibility==1)
-        local before=enabledCalls
-        controller.bCinematicMode=true;frame(.1);assert(enabledCalls==before)
-        controller.bCinematicMode=false;frame(.6);key("Home")
-        tap(13,-1);assert(screen.keep==0 and keepPref=="0" and lastVisibility==0)
-        tap(13,1);tap(7,1);assert(screen.keep==0 and keepPref=="0")
-        tap(8,0);tap(9,0);tap(13,1);assert(screen.tab==1 and keepPref=="0")
-    else
-        assert(screen.keep==0 and not enabledCalls)
+visibility_fixture = r"""
+local find=StaticFindObject
+local world={IsValid=function() return true end,GetAddress=function() return 901 end}
+local function configure(m,n)
+    m.DitherByCameraOption=n
+    m.edits=0
+    m.IsA=function(self,cls) return cls.name=="/Script/Engine.SkinnedMeshComponent" end
+    m.SetDitherByCameraOption=function(self,k)
+        assert(k==0 or k==4 or k==9)
+        self.edits=self.edits+1
+        self.DitherByCameraOption=k
+        if self.fail then self.fail=false;error("test setter interrupted") end
     end
+    return m
+end
+configure(body,0);configure(hair,4);configure(foreign,0);configure(prehidden,4);configure(saddle,0)
+pawn.GetWorld=function() return world end
+function newNPC(id,x)
+    local a={bHidden=false,x=x}
+    a.IsValid=function(self) return not self.expired end
+    a.GetAddress=function() return id end
+    a.IsA=function(self,c)
+        if c.npc then return (self.kind or "SceneNPCActor")==c.kind end
+        return c.name=="/Script/Engine.Actor" or (not self.prop and c.name=="/Script/Engine.Pawn")
+    end
+    a.IsPlayerControlled=function(self) return self.player==true end
+    a.GetWorld=function(self) return self.world or world end
+    a.K2_GetActorLocation=function(self) return {X=self.x,Y=self.y or 0,Z=self.z or 0} end
+    a.part=configure(mesh(1000+id,a,false),0)
+    a.K2_GetComponentsByClass=function(self,cls) return {self.part} end
+    return a
+end
+npc=newNPC(31,-120);far=newNPC(32,1000);peer=newNPC(33,30);peer.player=true
+hiddenNpc=newNPC(34,-120);hiddenNpc.bHidden=true
+elsewhere=newNPC(35,-120);elsewhere.world={IsValid=world.IsValid,GetAddress=function() return 902 end}
+already=newNPC(36,-120);already.part.DitherByCameraOption=9
+citizens={npc,far,peer,hiddenNpc,elsewhere,already}
+function FindObject(kind,name)
+    assert(kind=="Class")
+    return {npc=true,kind=name,IsValid=world.IsValid,GetFName=function() return {ToString=function() return name end} end}
+end
+function StaticFindObject(path)
+    if path:find("EDitherByCameraOption",1,true) then
+        return {IsValid=world.IsValid,ForEachName=function(self,fn)
+            for name,index in pairs({FollowMesh=0,ForceOn=4,ForceOff=9}) do
+                if not missingEnum or index~=9 then
+                    fn({ToString=function()return "EDitherByCameraOption::"..name end}, index)
+                end
+            end
+        end}
+    end
+    if path:find("Default__GameplayStatics",1,true) then
+        return {IsValid=world.IsValid,GetAllActorsOfClass=function(self,owner,cls,out)
+            assert(owner==controller.Pawn and cls.npc)
+            queries=(queries or 0)+1
+            if badNpc then error("test unsupported NPC lookup") end
+            for _,a in ipairs(citizens) do if a:IsA(cls) then out[#out+1]=a end end
+        end}
+    end
+    return find(path)
+end
+local function reflection(name,kind)
+    return {IsValid=function() return true end,
+            GetFName=function() return {ToString=function() return name end} end,
+            GetFullName=function() return (kind or "Class").." /Script/SPGameFramework."..name end}
+end
+local command=reflection("SetIgnoreDither","Function")
+command.ForEachProperty=function(self,fn)
+    local flag=reflection("In_IgnoreDither",badType and "IntProperty" or "BoolProperty")
+    local reason=reflection("InReason","EnumProperty")
+    if order==2 then fn(reason) end
+    fn(flag)
+    if order==1 then fn(reason) end
+    if unknownArg then fn(reflection("Other","IntProperty")) end
+end
+local schema=reflection("SPCameraGameSystem")
+schema.ForEachFunction=function(self,fn) if not missingCommand then fn(command) end end
+system.GetClass=function() return schema end
+local enumReason=reflection("ECameraIgnoreDitherReason","Enum")
+enumReason.ForEachName=function(self,fn)
+    fn(reflection("ECameraIgnoreDitherReason::Dialogue").GetFName(),1)
+    if not badReason then fn(reflection("ECameraIgnoreDitherReason::CameraDebugger").GetFName(),11) end
+end
+ignoreCalls={}
+function system:SetIgnoreDither(a,b)
+    if order==2 then a,b=b,a end
+    assert(type(a)=="boolean" and ((not order and b==nil) or (order and b==11)))
+    self.ignoring=a
+    table.insert(ignoreCalls,a)
+    if rejectCommand or (rejectRelease and not a) then
+        rejectCommand,rejectRelease=false,false
+        error("camera control interrupted")
+    end
+end
+-- The live game exposed a value without IsValid on this route. NPCs
+-- should use camera and mesh controls even with no pedestrian manager.
+local oldFind=FindFirstOf
+flowLookups=0
+function FindFirstOf(s)
+    if s=="NPCFlowManager" or s=="NPCDataManager" then
+        flowLookups=flowLookups+1
+        return {NPCDataManager={NPCFlowConfig={CameraHideCheckRadius=92.5}}}
+    end
+    return oldFind(s)
+end
+function setupFlow(kind,number)
+    flowFixture=true
+    local schema=reflection("NPCFlowManager")
+    schema.ForEachProperty=function(self,fn)
+        fn(reflection("NPCFlowConfig",kind or "ObjectProperty"))
+    end
+    local cfgClass=reflection("NPCFlowConfig")
+    cfgClass.ForEachProperty=function(self,fn)
+        fn(reflection("CameraHideCheckRadius",number or "FloatProperty"))
+        if not missingRatio then fn(reflection("CollisionFadeRatio",ratioKind or "FloatProperty")) end
+    end
+    cfg=reflection("ActiveFlow")
+    cfg.GetAddress=function() return 191 end
+    cfg.GetClass=function() return cfgClass end
+    cfg.CameraHideCheckRadius=92.5
+    cfg.CollisionFadeRatio=0.25
+    cfg.CameraAroundCheckRadius=177
+    cfg.PlayerStationaryCheckRadius=31
+    data=reflection("ActiveData")
+    data.GetAddress=function() return 190 end
+    data.NPCFlowConfig=cfg
+    data.GetClass=function() return schema end
+    data.GetWorld=function() return world end
+    local findClass,findInstance=FindObject,FindFirstOf
+    function FindObject(category,name)
+        if name=="NPCFlowManager" then return schema end
+        return findClass(category,name)
+    end
+    function FindFirstOf(name)
+        if name=="NPCFlowManager" then flowLookups=flowLookups+1;return data end
+        return findInstance(name)
+    end
+end
+local oldStatic=StaticFindObject
+function StaticFindObject(path)
+    if path:find("SPCameraGameSystem:SetIgnoreDither",1,true) then
+        if not missingCommand and not classLookup then return command end
+        return nil
+    end
+    if path:find("ECameraIgnoreDitherReason",1,true) then return enumReason end
+    return oldStatic(path)
+end
+function verifyControls(cam)
+    assert((system.ignoring or false)==cam,table.concat(events," "):sub(-400))
+    assert((flowFixture or flowLookups==0) and not enabledCalls)
+    assert(not table.concat(events):find("method 'IsValid'",1,true))
+end
+function startVisible(route)
+    alternate=route~=false;noMovement=true
+    frame(1);frame(.2);key("Home")
+    assert(screen.keep==0 and not visibilityCalls)
+    tap(13,-1)
+    assert(screen.keep==1 and keepPref=="1" and not enabledCalls)
+end
+function untouched()
+    assert(foreign.edits==0 and prehidden.edits==0 and already.part.edits==0)
+    assert(peer.part.edits==0 and hiddenNpc.part.edits==0 and elsewhere.part.edits==0 and far.part.edits==0)
+end
+"""
+
+
+def close_test(code, prefs="120 2 1 800 2 0"):
+    env=launch(prefs, mount_prefs="800 200 2 0 1 3")
+    env.execute(visibility_fixture)
+    env.execute(code)
+
+
+close_test("""
+visibilityResult="unavailable OnAudioFadeChangeEvent bHidden"
+startVisible()
+assert(screen.support==1 and lastVisibility==0)
+assert(body.DitherByCameraOption==9 and hair.DitherByCameraOption==9 and npc.part.DitherByCameraOption==9)
+for i=1,60 do frame(.01) end
+assert(queries==2 and body.edits==1 and npc.part.edits==1)
+untouched()
+npc.x=700;frame(.2);assert(npc.part.DitherByCameraOption==0)
+npc.x=-120;frame(.2);assert(npc.part.DitherByCameraOption==9)
+controller.bCinematicMode=true;frame(.01)
+assert(body.DitherByCameraOption==0 and hair.DitherByCameraOption==4 and npc.part.DitherByCameraOption==0)
+controller.bCinematicMode=false;frame(.2);key("Home")
+tap(9,0);assert(screen.tab==1);tap(13,1)
+assert(screen.keep==0 and keepPref=="0" and body.DitherByCameraOption==0)
+tap(10,0);tap(13,-1);assert(screen.tab==2 and body.DitherByCameraOption==9)
+tap(8,0);tap(7,1);assert(screen.keep==1)
+tap(4,-1);assert(screen.active==0 and npc.part.DitherByCameraOption==0 and hair.DitherByCameraOption==4)
+untouched()
+""")
+close_test("""
+cameraAt(40,-40,0,45);startVisible();key("Home");frame(.03,1);applied(1);assert(body.bHiddenInGame)
+assert(body.DitherByCameraOption==0 and npc.part.DitherByCameraOption==9)
+frame(.03,-1);assert(not body.bHiddenInGame);frame(.2)
+assert(body.DitherByCameraOption==9)
+ride(true);cameraAt(200,-200,0,45);frame(.3)
+assert(body.DitherByCameraOption==0 and saddle.DitherByCameraOption==9 and npc.part.DitherByCameraOption==9)
+frame(.03,1);applied(1,0,75)
+cameraAt(1,33.9,-25.9,144.8);frame(.7);frame(.4);applied(1,0,75)
+assert(saddle.DitherByCameraOption==0 and npc.part.DitherByCameraOption==9)
+key("Home");tap(13,1);assert(npc.part.DitherByCameraOption==0 and screen.keep==0)
+untouched()
+""","40 2 1 800 1 0")
+close_test("""
+startVisible();npc.part.DitherByCameraOption=4
+frame(.2);frame(.2);tap(13,1)
+assert(npc.part.DitherByCameraOption==4 and npc.part.edits==1)
+tap(13,-1);remote=true;frame(.01)
+assert(body.DitherByCameraOption==0 and npc.part.DitherByCameraOption==4)
+remote=false;frame(.2);external=true;frame(.01);assert(body.DitherByCameraOption==0)
+""")
+for setup, expected in (('visibilityResult="external"',3),('body.fail=true',4)):
+    close_test(setup+f"""
+    startVisible();assert(screen.support=={expected})
+    assert(body.DitherByCameraOption==0 and npc.part.edits==0 and not queries)
+    tap(13,1);assert(screen.keep==0)
     """)
-print("Close-up switch, defaults, third-person scope, reset, external remover and missing fields passed")
+close_test("""
+badNpc=true;startVisible();assert(body.DitherByCameraOption==9 and npc.part.edits==0)
+tap(13,1);assert(hair.DitherByCameraOption==4)
+""")
+close_test("""
+-- No extra actors are included simply because they are near the mount.
+startVisible();key("Home");cameraAt(200,-200,0,45);ride(true)
+assert(saddle.DitherByCameraOption==9 and hair.DitherByCameraOption==4)
+pawn.bHidden=false
+pawn.GetAttachParentActor=function() return mount end
+pawn.GetController=function() return other end
+frame(.2);assert(hair.DitherByCameraOption==4)
+pawn.GetController=function() return nil end
+frame(.2);assert(hair.DitherByCameraOption==9)
+pawn.GetAttachParentActor=function() return nil end
+frame(.2);assert(hair.DitherByCameraOption==4)
+cameraAt(800,-800,0,45);frame(.2)
+assert(saddle.DitherByCameraOption==0 and npc.part.DitherByCameraOption==9)
+npc.x=120;frame(.2);assert(npc.part.DitherByCameraOption==0)
+untouched()
+""")
+close_test("""
+startVisible();npc.expired=true;frame(.2)
+assert(npc.part.edits==1 and body.DitherByCameraOption==9)
+-- An incomplete actor query may not keep changing a previously seen NPC.
+citizens={};frame(1.5)
+cameraAt(800,-800,0,45);frame(.2)
+assert(body.DitherByCameraOption==0 and hair.DitherByCameraOption==4)
+""")
+close_test("""
+startVisible();hair.fail=true;tap(13,1);frame(.2)
+assert(hair.DitherByCameraOption==4 and body.DitherByCameraOption==0 and npc.part.DitherByCameraOption==0)
+""")
+close_test("""
+startVisible();controller.bCinematicMode=true;frame(.02);frame(.6)
+assert(hair.DitherByCameraOption==4 and npc.part.DitherByCameraOption==0)
+controller.bCinematicMode=false;frame(.2)
+assert(hair.DitherByCameraOption==9 and npc.part.DitherByCameraOption==9)
+key("Home");restoreResult="restart test rejection";tap(4,-1)
+assert(screen.active==1 and screen.enabled==0 and hair.DitherByCameraOption==4 and npc.part.DitherByCameraOption==0)
+""")
+close_test("""
+missingEnum=true;startVisible();verifyControls(true)
+for i=1,60 do frame(.01) end
+assert(#ignoreCalls==1 and body.edits==0 and npc.part.edits==0)
+missingEnum=false;frame(3.1)
+assert(screen.support==1 and npc.part.DitherByCameraOption==9)
+""")
+close_test(fight + """
+startVisible();key("Home")
+scene(420,420);frame(.2);frame(.2)
+assert(requested==420 and hair.DitherByCameraOption==4 and npc.part.DitherByCameraOption==0)
+scene(420,28,0,40,54.4);frame(.02,2)
+assert(requested==0 and body.DitherByCameraOption==0 and npc.part.DitherByCameraOption==0)
+""")
+close_test("""
+body.SetDitherByCameraOption=nil
+startVisible();assert(body.edits==0 and hair.DitherByCameraOption==9 and npc.part.DitherByCameraOption==9)
+tap(13,1);assert(hair.DitherByCameraOption==4 and npc.part.DitherByCameraOption==0)
+""")
+print("V6.16 global switch, NPC scope, mounted and on-foot first person, conflicts and restoration passed")
+for setup in ("", "order=1", "order=2;classLookup=true"):
+    close_test(setup+"""
+    startVisible();verifyControls(true)
+    for i=1,25 do frame(.1) end
+    assert(#ignoreCalls==1)
+    tap(13,1);verifyControls(false)
+    tap(13,-1);verifyControls(true)
+    key("Home");cameraAt(800,-800,0,45);frame(.2);verifyControls(true)
+    assert(body.DitherByCameraOption==0 and npc.part.DitherByCameraOption==9)
+    npc.x=-810;frame(.2);verifyControls(true)
+    npc.x=-120;frame(.2);verifyControls(true)
+    npc.x=120;frame(.2);verifyControls(true);assert(npc.part.DitherByCameraOption==0)
+    npc.x=-120
+    cameraAt(40,-40,0,45);frame(.2);verifyControls(true)
+    frame(.03,1);applied(1,0,6);verifyControls(false)
+    frame(.03,-1);frame(.2);verifyControls(true)
+    ride(true);cameraAt(200,-200,0,45);frame(.3);verifyControls(true)
+    assert(saddle.DitherByCameraOption==9)
+    frame(.03,1);applied(1,0,75);assert(not system.ignoring)
+    cameraAt(1,33.9,-25.9,144.8);frame(.7);frame(.4);verifyControls(false)
+    frame(.03,-1);cameraAt(200,-200,0,45);frame(.3);verifyControls(true)
+    key("Home");tap(11,-1);verifyControls(false)
+    ""","40 2 1 800 2 0")
+for setup in ("badType=true","unknownArg=true","missingCommand=true","order=1;badReason=true"):
+    close_test(setup+"""
+    startVisible();verifyControls(false);assert(screen.support==2 and #ignoreCalls==0)
+    tap(13,1);verifyControls(false)
+    """)
+for pause in ("controller.bCinematicMode=true","remote=true","noTarget=true","external=true",
+              "visibilityResult='external'","controller.Pawn=nil","controller.bShowMouseCursor=true"):
+    close_test("""
+    startVisible();key("Home");verifyControls(true)
+    """+pause+"""
+    frame(.2);verifyControls(false)
+    """)
+close_test("""
+startVisible();verifyControls(true)
+assert(npc.part.DitherByCameraOption==9 and queries>0)
+tap(13,1);verifyControls(false);assert(npc.part.DitherByCameraOption==0)
+""")
+close_test("""
+rejectCommand=true;startVisible();verifyControls(false);assert(#ignoreCalls==2)
+tap(13,1);verifyControls(false)
+""")
+close_test("""
+startVisible();rejectRelease=true;tap(13,1);frame(.1)
+verifyControls(false);assert(#ignoreCalls==3)
+""")
+close_test(fight+"""
+startVisible();key("Home");verifyControls(true)
+scene(420,420);frame(.2);frame(.2);verifyControls(false)
+scene(420,28,0,40,54.4);frame(.02,2);verifyControls(false)
+""")
+close_test("""
+cameraAt(40,-40,0,45);startVisible();key("Home");verifyControls(true)
+frame(.03,1);applied(1);verifyControls(false);assert(body.bHiddenInGame)
+key("Home");tap(13,1);verifyControls(false);assert(body.bHiddenInGame)
+""","40 2 1 800 1 0")
+close_test("""
+visibilityResult="external";startVisible();verifyControls(false);assert(#ignoreCalls==0)
+""")
+close_test("""
+system.CoreModule={CollisionModule={ActorsNeedDitherBody={1,2},ActorsNeedDitherArm={},ActorsNeedHide={3}}}
+startVisible();assert(table.concat(events):find("body/arm/hide=2/0/1",1,true))
+assert(#system.CoreModule.CollisionModule.ActorsNeedDitherBody==2)
+""")
+close_test("""
+startVisible();key("Home");verifyControls(true)
+controller.Pawn=setmetatable({GetAddress=function() return 77 end},{__index=pawn})
+frame(.3);frame(.3);assert(#ignoreCalls==3 and ignoreCalls[2]==false)
+controller.bCinematicMode=true;frame(.01);verifyControls(false)
+""")
+print("V6.16.1 third-person camera, both first-person routes, unknown signatures, conflicts and cleanup passed")
+
+for route in ("true", "false"):
+    close_test("order=1;alternate="+route+"""
+    body.GetFName=function() return {ToString=function() return "CharacterMesh0" end} end
+    hair.GetFName=function() return {ToString=function() return "Hair" end} end
+    hair.CastShadow=true;hair.bCastHiddenShadow=false
+    hair.SetCastHiddenShadow=function(self,on) self.bCastHiddenShadow=on end
+    local function hidden(m) return alternate and m.bHiddenInGame or m.bOwnerNoSee end
+    local pitch=-15
+    controller.PlayerCameraManager.GetCameraRotation=function() return {Yaw=0,Pitch=pitch} end
+    cameraAt(40,-40,0,45)
+    startVisible(alternate);key("Home");verifyControls(true)
+    frame(.03,1);applied(1,0,6);verifyControls(false)
+    assert(hidden(body) and hidden(hair) and hair.bCastHiddenShadow)
+    pitch=-84;cameraAt(1,-19,0,55);frame(.12);verifyControls(false)
+    assert(hidden(body))
+    cameraAt(1,17,0,64);frame(.06);frame(.06);frame(.06)
+    assert(not hidden(body) and hidden(hair) and hair.bCastHiddenShadow)
+    verifyControls(true)
+    assert(body.DitherByCameraOption==9 and hair.DitherByCameraOption==4)
+    assert(npc.part.DitherByCameraOption==9)
+    assert(table.concat(events):find("camera=1 body=1",1,true))
+    local edits,requests=body.edits,#ignoreCalls
+    for i=1,20 do frame(.05) end
+    assert(edits==body.edits and #ignoreCalls==requests)
+    key("Home");tap(13,1);verifyControls(false)
+    assert(body.DitherByCameraOption==0 and not hidden(body) and hidden(hair) and hair.bCastHiddenShadow)
+    tap(13,-1);verifyControls(true);assert(body.DitherByCameraOption==9)
+    tap(5,-1);frame(.06);verifyControls(false)
+    assert(hidden(body) and hidden(hair) and body.DitherByCameraOption==0)
+    tap(5,1);frame(.2);frame(.06);frame(.06);verifyControls(true)
+    pitch=-5;frame(.06);verifyControls(false)
+    assert(hidden(body) and body.DitherByCameraOption==0 and npc.part.DitherByCameraOption==9)
+    pitch=-81;frame(.2);verifyControls(true)
+    cameraAt(1,-20,0,45);frame(.2);verifyControls(false)
+    assert(hidden(body) and body.DitherByCameraOption==0)
+    cameraAt(1,17,0,64);frame(.2);frame(.06);frame(.06);verifyControls(true)
+    key("Home");frame(.03,-1);frame(.2);verifyControls(true)
+    assert(not hidden(hair) and not hair.bCastHiddenShadow and hair.DitherByCameraOption==9)
+    untouched()
+    ""","40 2 1 800 2 0")
+
+close_test("""
+order=1;cameraAt(40,-40,0,45);startVisible();key("Home")
+controller.GetViewTarget=function() return cameraActor end
+proxy.GetOwner=function() return controller.Pawn end
+local function part(id,owner,name)
+    local p=mesh(id,owner,false)
+    p.GetFName=function() return {ToString=function() return name end} end
+    p.IsA=body.IsA;p.SetDitherByCameraOption=body.SetDitherByCameraOption
+    p.CastShadow=true;p.bCastHiddenShadow=false;p.edits=0;p.DitherByCameraOption=0
+    p.SetCastHiddenShadow=function(self,on) self.bCastHiddenShadow=on end
+    return p
+end
+frame(.03,1);applied(1,0,6)
+controller.PlayerCameraManager.GetCameraRotation=function() return {Yaw=0,Pitch=-85} end
+local old,oldHead
+for i,height in ipairs({83.6,38.8,3.7,68.6}) do
+    local id=70+i
+    controller.Pawn=setmetatable({GetAddress=function() return id end},{__index=pawn})
+    footEntries=id==74 and 87 or 85
+    local head=part(id+100,controller.Pawn,"Head")
+    local torso=part(id+200,controller.Pawn,"CharacterMesh0")
+    meshes={head,torso};cameraAt(1,-1,0,45);frame(.08)
+    applied(1,0,6);verifyControls(false)
+    if old then
+        assert(old.DitherByCameraOption==0 and not old.bHiddenInGame)
+        assert(not oldHead.bCastHiddenShadow and not oldHead.bHiddenInGame)
+    end
+    cameraAt(1,19,0,height);frame(.06);frame(.06);frame(.06);verifyControls(true)
+    assert(torso.DitherByCameraOption==9 and not torso.bHiddenInGame)
+    assert(head.bHiddenInGame and head.bCastHiddenShadow and head.edits==0)
+    old,oldHead=torso,head
+end
+controller.bCinematicMode=true;frame(.02);verifyControls(false)
+assert(old.DitherByCameraOption==0 and not oldHead.bHiddenInGame)
+""","40 2 1 800 2 0")
+print("V6.16.2 Body, Hidden, four character heights, shadow restoration and NPCs without flow data passed")
+
+close_test("""
+-- Cross at the middle of an 800 arm, between both class scans.
+cameraAt(800,-800,0,45)
+walker=newNPC(40,-385);walker.kind="HumanFlowActor";walker.y=210
+citizens={walker,far,peer,elsewhere,hiddenNpc}
+startVisible();verifyControls(true)
+assert(walker.part.edits==0 and body.edits==0)
+walker.y=40;frame(.44)
+assert(walker.part.DitherByCameraOption==9 and queries==2)
+walker.y=-200;frame(.2);assert(walker.part.DitherByCameraOption==0)
+walker.y=0;walker.x=145;frame(.2);assert(walker.part.edits==2)
+walker.x=-410;frame(.7);assert(walker.part.edits==3)
+assert(table.concat(events):find("walkers=1 between=1",1,true))
+walker.z=400;frame(.2);assert(walker.part.DitherByCameraOption==0)
+assert(#ignoreCalls==1)
+untouched();tap(13,1);verifyControls(false)
+""")
+close_test("""
+-- A moving walker takes precedence over eight nearby, off-axis NPCs.
+cameraAt(800,-800,0,10)
+citizens={}
+for i=1,10 do
+    local a=newNPC(i+60,-790);a.y=115;citizens[i]=a
+end
+walker=newNPC(42,-350);walker.kind="HumanFlowActor";walker.y=180;citizens[11]=walker
+startVisible()
+assert(walker.part.edits==0)
+walker.y=0;frame(.44)
+assert(walker.part.DitherByCameraOption==9)
+local count=0
+for _,a in ipairs(citizens) do if a.part.DitherByCameraOption==9 then count=count+1 end end
+assert(count==8)
+walker.bHidden=true;frame(.2);assert(walker.part.DitherByCameraOption==0)
+""")
+close_test("""
+cameraAt(800,-800,0,45)
+wallActor=newNPC(50,-390);wallActor.prop=true
+wallActor.part.IsA=function(self,c) return c.name=="/Script/Engine.StaticMeshComponent" end
+door=newNPC(51,-410);door.prop=true
+door.part.DitherByCameraOption=4
+shared=newNPC(52,-400);shared.prop=true
+shared.part.IsA=function(self,c)
+    return c.name=="/Script/Engine.StaticMeshComponent" or c.name=="/Script/Engine.InstancedStaticMeshComponent"
+end
+local hideOnly=newNPC(53,-380)
+local arm={door,peer,hiddenNpc,elsewhere,shared,wallActor,pawn}
+arm.ForEach=function(self,fn)
+    for i,a in ipairs(self) do if fn(i,{get=function() return a end}) then break end end
+end
+local lists={ActorsNeedDitherBody={{Get=function() return wallActor end},99},
+    ActorsNeedDitherArm=arm,ActorsNeedHide={hideOnly}}
+system.CoreModule.CollisionModule=lists
+startVisible()
+-- Even when the game identifies a blocker, leave its normal fading intact.
+assert(wallActor.part.edits==0 and door.part.DitherByCameraOption==4 and body.edits==0)
+assert(hideOnly.part.edits==0 and shared.part.edits==0 and #arm==7)
+assert(table.concat(events):find("body/arm/hide=2/7/1",1,true))
+untouched();frame(.2)
+lists.ActorsNeedDitherArm={};frame(.2)
+lists.ActorsNeedDitherBody={};frame(.2)
+lists.ActorsNeedDitherBody={wallActor};frame(.2)
+controller.bCinematicMode=true;frame(.01)
+assert(wallActor.part.edits==0 and door.part.edits==0)
+verifyControls(false)
+""")
+close_test("""
+setupFlow()
+cameraAt(40,-40,0,45);startVisible();key("Home")
+assert(cfg.CameraHideCheckRadius==1 and flowLookups==1,table.concat(events," "):sub(-940))
+local wallActor=newNPC(60,-20)
+system.CoreModule.CollisionModule={ActorsNeedDitherBody={wallActor}}
+frame(.2);assert(wallActor.part.edits==0 and cfg.CollisionFadeRatio==1)
+frame(.03,1);applied(1,0,6);verifyControls(false)
+assert(cfg.CameraHideCheckRadius==1 and cfg.CollisionFadeRatio==1 and wallActor.part.edits==0)
+frame(.03,-1);frame(.2);verifyControls(true)
+assert(cfg.CameraHideCheckRadius==1)
+ride(true);cameraAt(200,-200,0,45);frame(.3);verifyControls(true)
+assert(cfg.CameraHideCheckRadius==1 and cfg.CollisionFadeRatio==0.25 and saddle.DitherByCameraOption==9)
+frame(.03,1);applied(1,0,75);assert(cfg.CameraHideCheckRadius==92.5)
+cameraAt(1,33.9,-25.9,144.8);frame(.7);frame(.4);verifyControls(false)
+assert(cfg.CameraHideCheckRadius==92.5 and saddle.DitherByCameraOption==0)
+assert(cfg.CameraAroundCheckRadius==177 and cfg.PlayerStationaryCheckRadius==31)
+""","40 2 1 800 2 0")
+close_test("""
+setupFlow("WeakObjectProperty","DoubleProperty")
+data.NPCFlowConfig={Get=function() return cfg end}
+data.GetOuter=data.GetWorld;data.GetWorld=nil
+startVisible();verifyControls(true)
+assert(cfg.CameraHideCheckRadius==1)
+for i=1,40 do frame(.2) end
+assert(flowLookups==1 and cfg.CameraHideCheckRadius==1)
+tap(13,1);assert(cfg.CameraHideCheckRadius==92.5)
+tap(13,-1);assert(cfg.CameraHideCheckRadius==1)
+cfg.CameraHideCheckRadius=57;frame(.2);frame(6);tap(13,1)
+assert(cfg.CameraHideCheckRadius==57 and cfg.CollisionFadeRatio==0.25)
+""")
+for bad in ('setupFlow("StructProperty")', 'setupFlow(nil,"IntProperty")',
+            'setupFlow();data.GetWorld=elsewhere.GetWorld;data.world=elsewhere.world',
+            'setupFlow();data.NPCFlowConfig={CameraHideCheckRadius=92.5}',
+            'setupFlow();cfg.GetFName=function() return {ToString=function() return "Default__NPCFlowConfig" end} end',
+            'setupFlow();data={NPCFlowConfig=cfg}'):
+    close_test(bad+"""
+    startVisible();verifyControls(true)
+    assert(cfg.CameraHideCheckRadius==92.5 and body.DitherByCameraOption==9)
+    tap(13,1);verifyControls(false)
+    """)
+close_test(fight+"""
+setupFlow();startVisible();key("Home");assert(cfg.CameraHideCheckRadius==1)
+scene(420,420);frame(.2);frame(.2)
+assert(cfg.CameraHideCheckRadius==92.5 and cfg.CollisionFadeRatio==0.25);verifyControls(false)
+scene(420,28,0,40,54.4);frame(.02,2)
+assert(cfg.CameraHideCheckRadius==92.5);verifyControls(false)
+""")
+close_test("""
+setupFlow();startVisible();assert(cfg.CameraHideCheckRadius==1)
+data.NPCFlowConfig=nil;frame(.2)
+assert(cfg.CameraHideCheckRadius==92.5)
+""")
+print("V6.16.4 walker crossings, scenery left to game, pedestrian radius, camera handoffs and restore passed")
+
+close_test("""
+-- One class lookup per update and at most 24 new candidates per callback.
+local reads=0
+citizens={}
+for i=1,144 do
+    local actor=newNPC(400+i,2200)
+    local read=actor.K2_GetActorLocation
+    actor.K2_GetActorLocation=function(self) reads=reads+1;return read(self) end
+    citizens[i]=actor
+end
+startVisible()
+assert(queries==1 and reads==48) -- tap() handles the button press and release in two frames
+for i=1,4 do frame(.01);assert(queries==1 and reads==24*(i+2)) end
+frame(.44);assert(queries==2)
+frame(.44);assert(queries==3)
+frame(.44);assert(queries==4 and reads==168)
+tap(13,1)
+local total=reads
+for i=1,30 do frame(.1) end
+assert(reads==total and queries==4)
+assert(table.concat(events):find("timing keep=1 ",1,true))
+""")
+close_test("""
+local get=StaticFindObject
+function StaticFindObject(name)
+    local gs=get(name)
+    if name:find("Default__GameplayStatics",1,true) then
+        local f=gs.GetAllActorsOfClass
+        gs.GetAllActorsOfClass=function(...) time=time+.008;return f(...) end
+    end
+    return gs
+end
+startVisible()
+for i=1,10 do frame(.1) end
+assert(queries==1)
+frame(.4);assert(queries==2)
+tap(13,1)
+assert(table.concat(events):find("scans=2 scanMax=8.0",1,true))
+for i=1,16 do frame(1) end
+assert(table.concat(events):find("scans=0 scanMax=0.0",1,true))
+""")
+close_test("""
+local prop=newNPC(51,-35);prop.prop=true;prop.part.fail=true
+system.CoreModule={CollisionModule={ActorsNeedDitherBody={prop}}}
+startVisible();verifyControls(true)
+assert(prop.part.DitherByCameraOption==0 and body.DitherByCameraOption==9)
+tap(13,1);verifyControls(false)
+""")
+print("V6.16.3 multi-frame NPC search, slow-query backoff, timing summaries and isolated blocker errors passed")
+
+close_test("""
+-- No borrowed parameter may be dereferenced once the first tick ends.
+local active=true
+local saved=StaticFindObject
+local selected=newNPC(199,-110)
+function StaticFindObject(name)
+    local result=saved(name)
+    if name:find("Default__GameplayStatics",1,true) then
+        result.GetAllActorsOfClass=function(self,p,cls,out)
+            if cls.kind~="SceneNPCActor" then return end
+            for i=1,24 do out[i]=newNPC(300+i,2000) end
+            out[25]={get=function() assert(active);return selected end}
+        end
+    end
+    return result
+end
+alternate=true;noMovement=true;frame(1);frame(.2);key("Home")
+click="click 13 -1";frame(.03);click=nil;active=false
+assert(selected.part.edits==0)
+frame(.03);frame(.2)
+assert(selected.part.DitherByCameraOption==9)
+tap(13,1);assert(selected.part.DitherByCameraOption==0)
+""")
+print("V6.16.3 borrowed actor parameters resolved before deferring position checks")
+
+close_test("""
+-- No more repeated missing NPC class probes, including after profile changes.
+local lookup,static=FindObject,StaticFindObject
+local missing,unwanted=0,0
+function FindObject(kind,name)
+    if name=="NPCCharacter" then unwanted=unwanted+1;time=time+.032;return nil end
+    if name=="HumanFlowActor" then missing=missing+1;return nil end
+    return lookup(kind,name)
+end
+function StaticFindObject(path)
+    if path:find("NPCCharacter",1,true) then unwanted=unwanted+1;time=time+.032;return nil end
+    return static(path)
+end
+startVisible()
+for i=1,240 do frame(.2) end
+tap(13,1);tap(13,-1)
+for i=1,100 do frame(.2) end
+assert(missing==1 and unwanted==0 and queries>30)
+assert(npc.part.DitherByCameraOption==9)
+assert(not table.concat(events):find("slow NPC lookup",1,true))
+""")
+saved_visibility=launch(keep_pref="1")
+saved_visibility.execute(visibility_fixture)
+saved_visibility.execute("""
+-- Existing KeepVisible=1 loads as Censor Off, with arrow and click controls.
+setupFlow();alternate=true;noMovement=true
+frame(1);frame(.2);key("Home")
+assert(screen.keep==1 and cfg.CollisionFadeRatio==1)
+key("Up");key("Up");assert(screen.row==13)
+key("Right");assert(screen.keep==0 and keepPref=="0" and cfg.CollisionFadeRatio==.25)
+key("Left");assert(screen.keep==1 and keepPref=="1" and cfg.CollisionFadeRatio==1)
+tap(13,1);assert(screen.keep==0 and cfg.CollisionFadeRatio==.25 and cfg.CameraHideCheckRadius==92.5)
+assert(table.concat(events):find("censor=on",1,true))
+""")
+close_test("""
+setupFlow()
+cameraAt(800,-800,0,45)
+walker=newNPC(44,-360);walker.kind="HumanFlowActor";citizens={walker}
+startVisible();frame(.45);verifyControls(true)
+assert(walker.part.edits==1)
+for _,x in ipairs({-90,-20,0,30,85,110}) do
+    walker.x=x;frame(.2)
+    assert(walker.part.edits==1 and walker.part.DitherByCameraOption==9)
+    assert(cfg.CameraHideCheckRadius==1 and cfg.CollisionFadeRatio==1)
+end
+assert(table.concat(events):find("contactNear=1 flow=1 contactOverride=1",1,true))
+walker.x=165;frame(.2);assert(walker.part.edits==2 and walker.part.DitherByCameraOption==0)
+cfg.CollisionFadeRatio=.62;frame(.2);tap(13,1);tap(13,-1)
+assert(cfg.CollisionFadeRatio==.62 and cfg.CameraHideCheckRadius==1)
+tap(13,1);assert(cfg.CameraHideCheckRadius==92.5 and cfg.CollisionFadeRatio==.62)
+""")
+for unsupported in ('missingRatio=true','ratioKind="IntProperty"','cfg.CollisionFadeRatio=1.2','cfg.CollisionFadeRatio=-1'):
+    close_test('setupFlow();'+unsupported+"""
+    local prior=cfg.CollisionFadeRatio
+    startVisible();verifyControls(true)
+    assert(cfg.CameraHideCheckRadius==1 and cfg.CollisionFadeRatio==prior)
+    tap(13,1);assert(cfg.CameraHideCheckRadius==92.5 and cfg.CollisionFadeRatio==prior)
+    """)
+for pause in ("controller.bCinematicMode=true","remote=true","noTarget=true","external=true",
+              "visibilityResult='external'","controller.Pawn=nil","controller.bShowMouseCursor=true"):
+    close_test("""
+    setupFlow();startVisible();key("Home")
+    assert(cfg.CollisionFadeRatio==1 and cfg.CameraHideCheckRadius==1)
+    """+pause+"""
+    frame(.2);verifyControls(false)
+    assert(cfg.CollisionFadeRatio==.25 and cfg.CameraHideCheckRadius==92.5)
+    """)
+print("V6.16.4 contact, Censor controls, unchanged preferences, missing-class and interruption tests passed")

@@ -91,7 +91,7 @@ end
 local target,initial,sensitivity,enabled,active,maximum=800,800,2,1,1,800
 local allowFirst=0
 local closeUp={on=0,status=0,after=0}
-local panel,panelError=package.loadlib(dir.."\\menu-v6151.dll","centered_menu")
+local panel,panelError=package.loadlib(dir.."\\menu-v6164.dll","centered_menu")
 local selected,open,homeKey,arrows,mouse=1,false,nil,nil,false
 -- Resolve the eight named vehicle camera states once. Fly IDs are not
 -- guessed from speed, a camera distance, or the order of the enum.
@@ -341,7 +341,7 @@ local function leaveFirst(now,reason)
     local mounted=first.rider
     first.down,first.rear,first.aimAt=nil,nil,nil
     first.advance,first.strideUntil,first.body=nil,nil,nil
-    first.downView,first.nextPitch,first.clear=nil,nil,nil
+    first.downView,first.nextPitch,first.clear,first.shown=nil,nil,nil,0
     first.parked,first.riderSeen=nil,nil
     first.owner,first.route,first.rider,first.unsafe=nil,nil,nil,nil
     target=mounted and ((reason=="wheel" or reason=="close stop timeout") and 200 or ride.zoom) or 40
@@ -549,6 +549,7 @@ local function bodyPart(mesh)
 end
 local function hideLocalMeshes()
     local previous=first.downView
+    first.shown=0
     first.downView=lookingDown()
     local labels
     if first.downView and not previous then
@@ -595,6 +596,7 @@ local function hideLocalMeshes()
             count=count+1
         end
     end
+    first.shown=kept
     if labels then
         log(("body view visible=%d covered=%d components=%s"):format(kept,covered,table.concat(labels,",")))
     end
@@ -653,6 +655,7 @@ local function tryCloseView(now)
     end
     first.pending=nil
     first.owner,first.route,first.rider=pawnId,route,riding
+    first.shown=0
     first.body={levels={}}
     first.entered=now;first.refresh=now+0.5;first.auto=req.auto
     if riding then
@@ -1126,9 +1129,9 @@ end
 -- Match the visual order. Row 4 is the original on-foot switch. The
 -- other profiles need their own header ID because row 4 is a setting.
 local menuOrder={
-    [0]={4,1,2,3,5,6,13,7,12},
-    [1]={11,1,2,3,4,5,6,7,12},
-    [2]={11,1,2,3,4,5,12}
+    [0]={13,4,1,2,3,5,6,7,12},
+    [1]={13,11,1,2,3,4,5,6,7,12},
+    [2]={13,11,1,2,3,4,5,12}
 }
 local function menuInput(now)
     if not panel then return end
@@ -1170,7 +1173,7 @@ local function menuInput(now)
     if row then
         local id=tonumber(row)
         if id==11 and tab==0 then id=4 end
-        if id~=11 and id~=12 and not (id==13 and tab==0) and (id<1 or id>(tab==2 and 5 or 7)) then return end
+        if id~=11 and id~=12 and id~=13 and (id<1 or id>(tab==2 and 5 or 7)) then return end
         -- A single click can go directly from the first to the third choice.
         if math.abs(tonumber(action))==2 and id~=3 and not (tab==0 and id==5 or tab==1 and id==6) then return end
         selected=id
@@ -1190,6 +1193,16 @@ local function menuInput(now)
         pc:WasInputKeyJustPressed(arrows.Right) and 1 or 0
     if direction==0 then return end
     if selected==12 then redraw(false,false,direction);return end
+    if selected==13 then
+        -- Left / Off prevents fading. Preserve the existing KeepVisible INI
+        -- value and the companion's ABI so switching builds needs no migration.
+        closeUp.on=direction<0 and 1 or 0
+        closeUp.after=0
+        closeUp.status=closeUp.failed and 4 or 0
+        log(("close-up preference=%d status=%d censor=%s"):format(closeUp.on,closeUp.status,closeUp.on==1 and "off" or "on"))
+        redraw(true)
+        return
+    end
     if selected==11 or (tab==0 and selected==4) then
         enabled=direction>0 and 1 or 0
         switchLive(now)
@@ -1200,7 +1213,7 @@ local function menuInput(now)
     if tab==2 then combatInput(direction);return end
     if tab==1 then mountInput(now,direction);return end
     local oldTarget,oldStart,oldStep,oldEnable,oldMax=target,initial,sensitivity,enabled,maximum
-    local oldFirst,oldShoulder,oldVisible=allowFirst,shoulder,closeUp.on
+    local oldFirst,oldShoulder=allowFirst,shoulder
     local reset=selected==7 and direction>0
     if selected==1 then
         maximum=step(maximum,direction,2)
@@ -1222,12 +1235,7 @@ local function menuInput(now)
             if not riding then leaveFirst(now,"option off") end
         end
     elseif selected==6 then shoulder=direction>0 and 1 or 0
-    elseif selected==13 then
-        if direction<0 or closeUp.status<=1 then closeUp.on=direction>0 and 1 or 0 end
-        closeUp.after=0
-        log(("close-up preference=%d status=%d"):format(closeUp.on,closeUp.status))
     elseif reset then
-        closeUp.on,closeUp.after=0,0
         first.resume=nil
         if riding then footZoom=800 else leaveFirst(now,"reset");target=800 end
         initial,sensitivity,enabled,maximum,allowFirst,shoulder=800,2,1,800,0,0
@@ -1238,7 +1246,7 @@ local function menuInput(now)
         log(("menu target=%d lateral=%d"):format(target,lateral(target)))
     end
     local save=maximum~=oldMax or initial~=oldStart or sensitivity~=oldStep or enabled~=oldEnable or
-        allowFirst~=oldFirst or oldShoulder~=shoulder or closeUp.on~=oldVisible or reset
+        allowFirst~=oldFirst or oldShoulder~=shoulder or reset
     if redraw(save,reset) and save then
         log(("preferences startup=%d sensitivity=%d nextLaunch=%d maximum=%d firstPerson=%d shoulder=%d"):format(initial,sensitivity,enabled,maximum,allowFirst,shoulder))
     end
@@ -1766,36 +1774,696 @@ if not baseline then
         if ok and state=="ready" then late.bridge=bridge end
     end
 end
--- Only the normal, local third-person camera may ask for the two
--- distances. Visibility is restored by the native engine-post callback.
--- The optional ASI, cinematic fades and first-person meshes are independent.
-local function closeUpFrame(now)
-    if not late.bridge or not ready or stopped or active~=1 or profile~="foot" or riding or
-       first.owner or first.pending or battle.aim or battle.pending or battle.state~=0 or
-       not valid(pc) or pc.bCinematicMode==true or not valid(pc.Pawn) or pc.Pawn:GetAddress()~=pawnId then return end
-    local enable=closeUp.on==1 and target>=40 and target<=400
-    if now<closeUp.after and (not enable or closeUp.status~=1) then return end
-    closeUp.after=now+2
-    local manager=pc.PlayerCameraManager
-    if not valid(manager) or not pc:IsLocalController() or not pc.Pawn:IsLocallyControlled() then return end
-    local view=pc:GetViewTarget()
-    if not valid(view) then return end
-    local m,v=manager:GetAddress(),view:GetAddress()
-    if closeUp.manager~=m or closeUp.view~=v or closeUp.pawn~=pawnId then
-        if classLabel(manager)~="SPPlayerCameraManager" or
-           (v~=pawnId and classLabel(view)~="SPCameraManagerProxyActor") then return end
-        closeUp.manager,closeUp.view,closeUp.pawn=m,v,pawnId
+-- Camera dithering is a per-primitive option on this build. Resolve the names
+-- through reflection. Never assume ordinal values or install a material override.
+do
+    local changed,blockedMeshes={},{}
+    local enum,meshClass,nearby,refresh,report=nil,nil,{},0,0
+    -- NPCCharacter is absent on this build. Probing that missing class
+    -- repeatedly blocked the game thread. Use only confirmed actor types.
+    local sources={"SceneNPCActor","HumanFlowActor","PatrolNPC"}
+    local cursor,batch=1,nil
+    -- Callback gaps include game work and scheduling. Time the Lua driver
+    -- and visibility path separately so a gap alone is never called a mod stall.
+    local perf={queries=0,search=0}
+    function closeUp.timing(begin,visible)
+        local now=os.clock()
+        local gap=perf.last and (begin-perf.last)*1000 or 0
+        if perf.start and (begin-perf.start>=15 or perf.on~=closeUp.on) then
+            if perf.frames>=2 then
+                log(("timing keep=%d seconds=%.1f ticks=%d gapMax=%.1f gaps50=%d modMax=%.1f visibleMax=%.1f scans=%d scanMax=%.1f ms flowMax=%.1f ms slowSource=%s"):format(
+                    perf.on,begin-perf.start,perf.frames,perf.gap,perf.long,perf.driver,perf.visible,perf.queries,perf.search,perf.flow,perf.source))
+            end
+            perf.start=nil
+        end
+        if not perf.start then
+            perf.start,perf.on,perf.frames=begin,closeUp.on,0
+            perf.gap,perf.long,perf.driver,perf.visible=0,0,0,0
+            perf.queries,perf.search,perf.flow,perf.source=0,0,0,"none"
+        end
+        if closeUp.search then
+            perf.queries=perf.queries+1
+            perf.search=math.max(perf.search,closeUp.search)
+        end
+        perf.flow=math.max(perf.flow,closeUp.flowCost or 0)
+        if closeUp.slowSource then perf.source=closeUp.slowSource end
+        perf.frames=perf.frames+1
+        perf.last=begin
+        perf.gap=math.max(perf.gap,gap)
+        if gap>=50 then perf.long=perf.long+1 end
+        perf.driver=math.max(perf.driver,(now-begin)*1000)
+        perf.visible=math.max(perf.visible,visible or 0)
     end
-    local result=late.bridge(m,enable and 1 or 0)
-    local status=(result=="ready" or result=="applied" or result=="already clear") and 1 or
-                 result=="external" and 3 or result=="conflict" and 4 or 2
-    if result~=closeUp.result then
-        if result~="ready" or closeUp.on==1 then log("close-up "..tostring(result)) end
-        closeUp.result=result
-    end
-    if closeUp.status~=status then
-        closeUp.status=status
+    local function status(n)
+        if closeUp.status==n then return end
+        closeUp.status=n
         if open then redraw(false) end
+    end
+    local classes,reported={},{}
+    local function engineType(name)
+        if not valid(classes[name]) then classes[name]=StaticFindObject("/Script/Engine."..name) end
+        assert(valid(classes[name]),"camera class missing "..name)
+        return classes[name]
+    end
+    local function resolve()
+        local e=StaticFindObject("/Script/Engine.EDitherByCameraOption")
+        if not valid(e) then e=FindObject("Enum","EDitherByCameraOption") end
+        if not valid(e) then return end
+        local keys={}
+        e:ForEachName(function(name,k)
+            local key=name:ToString():match("([^:]+)$")
+            if key and math.type(k)=="integer" and k>=0 and k<=255 then keys[key]=k end
+        end)
+        local a,b,c=keys.FollowMesh,keys.ForceOn,keys.ForceOff
+        if not a or not b or not c or a==b or a==c or b==c then return end
+        return keys
+    end
+    local function ownerOf(mesh)
+        local owner=valid(mesh) and mesh:GetOwner()
+        return valid(owner) and owner:GetAddress() or nil
+    end
+    local function release(entry)
+        local m=entry.mesh
+        if ownerOf(m)~=entry.owner or m:GetAddress()~=entry.id then return true end
+        -- A changed value now belongs to the game or another mod.
+        if m.DitherByCameraOption~=entry.applied then return true end
+        m:SetDitherByCameraOption(entry.previous)
+        return m.DitherByCameraOption==entry.previous
+    end
+    local held,cameraFailed
+    local function namedType(p)
+        local ok,k=pcall(function() return p:GetFullName():match("^(%a+Property)[ :]") end)
+        if ok and k then return k end
+        for _,kind in ipairs({"BoolProperty","EnumProperty","ByteProperty","FloatProperty","DoubleProperty"}) do
+            if PropertyTypes and PropertyTypes[kind] and p:IsA(PropertyTypes[kind]) then return kind end
+        end
+        return "unknown"
+    end
+    local function cameraSignature(s)
+        local fn=StaticFindObject("/Script/SPGameFramework.SPCameraGameSystem:SetIgnoreDither")
+        if not valid(fn) or fn:GetFName():ToString()~="SetIgnoreDither" then
+            fn=nil
+            s:GetClass():ForEachFunction(function(f)
+                if f:GetFName():ToString()=="SetIgnoreDither" then fn=f;return true end
+            end)
+        end
+        if not fn then return nil,"missing SetIgnoreDither" end
+        local signature={}
+        fn:ForEachProperty(function(p)
+            signature[#signature+1]={name=p:GetFName():ToString(),kind=namedType(p)}
+        end)
+        local switch,reason,description=nil,nil,{}
+        for i,p in ipairs(signature) do
+            description[i]=p.kind.." "..p.name
+            local name=p.name:lower():gsub("_","")
+            if p.kind=="BoolProperty" and name=="inignoredither" then switch=i end
+            if (p.kind=="EnumProperty" or p.kind=="ByteProperty") and name:match("reason$") then reason=i end
+        end
+        local desc=table.concat(description,", ")
+        if switch and #signature==1 then return {order=1},desc end
+        if switch and reason and #signature==2 then
+            local e=StaticFindObject("/Script/SPGameFramework.ECameraIgnoreDitherReason")
+            if not valid(e) then e=FindObject("Enum","ECameraIgnoreDitherReason") end
+            if not valid(e) or e:GetFName():ToString()~="ECameraIgnoreDitherReason" then return nil,desc end
+            local key
+            e:ForEachName(function(v,n)
+                if v:ToString():match("([^:]+)$")=="CameraDebugger" and math.type(n)=="integer" and n>0 and n<256 then key=n end
+            end)
+            if key then return {order=switch,reason=key},desc end
+        end
+        return nil,desc
+    end
+    local function setIgnore(h,on)
+        local s=h.obj
+        if not h.reason then s:SetIgnoreDither(on)
+        elseif h.order==1 then s:SetIgnoreDither(on,h.reason)
+        else s:SetIgnoreDither(h.reason,on) end
+    end
+    local function undo(h)
+        local o=h.obj
+        if not valid(o) or o:GetAddress()~=h.id or classLabel(o)~=h.class then return end
+        setIgnore(h,false)
+    end
+    local function releaseCamera()
+        if not held then return end
+        if pcall(undo,held) then
+            held=nil
+            log("close-up released camera")
+            return
+        end
+        held.tries=(held.tries or 0)+1
+        if held.tries>=3 then
+            held=nil
+            closeUp.failed=true
+            status(4)
+            once("close-up camera restore failed, restart before testing again")
+        end
+    end
+    local function requestCamera()
+        local spec,desc=cameraSignature(system)
+        if not spec then
+            cameraFailed=true
+            once("close-up camera unsupported "..desc)
+            return
+        end
+        -- Remember the receiver even if the request raises after taking effect.
+        spec.obj,spec.id,spec.class=system,system:GetAddress(),"SPCameraGameSystem"
+        held=spec
+        setIgnore(spec,true)
+        log("close-up camera requested SetIgnoreDither("..desc..")")
+    end
+    local function controlCamera(want)
+        if held then
+            if held.tries or not want or cameraFailed then releaseCamera() end
+        elseif want and not cameraFailed then
+            local ok,err=pcall(requestCamera)
+            if not ok then
+                cameraFailed=true
+                once("close-up camera control skipped "..tostring(err):sub(1,130))
+                releaseCamera()
+            end
+        end
+    end
+    -- Pedestrians have a camera collision fade separate from the renderer.
+    -- Resolve the live manager directly. Do not follow untyped flow fields or
+    -- retain borrowed structs, edit class defaults or touch movement settings.
+    local flow,nextFlow,flowConflict=nil,0,false
+    local flowClass,flowKind,contactConflict=nil,nil,false
+    local function field(schema,key)
+        local kind
+        inheritedProperties(schema,function(p,name)
+            if name==key then kind=namedType(p);return true end
+        end)
+        return kind
+    end
+    local function object(o)
+        if not o then return end
+        local ok,live=pcall(function() return o.IsValid and o:IsValid() end)
+        if ok and live then return o end
+    end
+    local function inWorld(o,w)
+        local id=w:GetAddress()
+        local ok,game=pcall(function() return w.OwningGameInstance end)
+        local instance=ok and object(game) and game:GetAddress()
+        for i=1,6 do
+            if not object(o) or not o.GetAddress then return false end
+            if o:GetAddress()==id or o:GetAddress()==instance then return true end
+            local got,world=pcall(function() return o:GetWorld() end)
+            if got and object(world) then return world:GetAddress()==id end
+            if not o.GetOuter then return false end
+            o=o:GetOuter()
+        end
+        return false
+    end
+    local function flowConfig(data,kind)
+        local cfg=data.NPCFlowConfig
+        if kind=="WeakObjectProperty" and cfg and not object(cfg) and cfg.Get then cfg=cfg:Get() end
+        if object(cfg) and classLabel(cfg)=="NPCFlowConfig" and
+           not cfg:GetFName():ToString():match("^Default__") then return cfg end
+    end
+    local function sameConfig(h)
+        return object(h.cfg) and h.cfg:GetAddress()==h.id and classLabel(h.cfg)=="NPCFlowConfig"
+    end
+    local function restoreFlow()
+        if not flow then return end
+        local h=flow
+        local ok=pcall(function()
+            if not sameConfig(h) then return end
+            -- Each value has its own ownership check. A game-side change
+            -- to one must never prevent restoration of the other.
+            local function undoField(key,previous)
+                if previous~=nil and h.cfg[key]==1 then
+                    h.cfg[key]=previous
+                    assert(h.cfg[key]==previous,"pedestrian restore rejected "..key)
+                    log("close-up restored "..key)
+                end
+            end
+            local contactOk=pcall(undoField,"CollisionFadeRatio",h.ratio)
+            undoField("CameraHideCheckRadius",h.saved)
+            assert(contactOk)
+        end)
+        if ok then flow,nextFlow=nil,0;return end
+        h.tries=(h.tries or 0)+1
+        if h.tries>=3 then
+            flow=nil
+            closeUp.failed=true
+            status(4)
+            once("close-up pedestrian restore failed, restart before testing again")
+        end
+    end
+    local function adjustContact(h)
+        local cfg=h.cfg
+        local prop=field(cfg:GetClass(),"CollisionFadeRatio")
+        if prop~="FloatProperty" and prop~="DoubleProperty" then
+            once("close-up CollisionFadeRatio unsupported "..tostring(prop));return
+        end
+        local old=cfg.CollisionFadeRatio
+        if not finite(old) or old<0 or old>1 then
+            once("close-up CollisionFadeRatio outside normalized range");return
+        end
+        if old==1 then once("close-up CollisionFadeRatio already 1");return end
+        -- Trial: full opacity during a pedestrian/player overlap. No changes
+        -- to collision itself, detour ranges, visibility budgets or despawn.
+        h.ratio=old
+        cfg.CollisionFadeRatio=1
+        assert(cfg.CollisionFadeRatio==1,"pedestrian contact value rejected")
+        log(("close-up CollisionFadeRatio %.4f -> 1"):format(old))
+    end
+    local function tryFlow(w,onFoot)
+        -- Only this manager owned the live config in V6.16.3. Never scan
+        -- the two unrelated weak manager references or cache a live world.
+        local name="NPCFlowManager"
+        if flowClass==false then return end
+        if not object(flowClass) then
+            flowClass=false
+            local cls=FindObject("Class",name)
+            if not object(cls) or cls:GetFName():ToString()~=name or not cls.ForEachProperty then
+                once("close-up pedestrian class unavailable "..name);return
+            end
+            flowKind=field(cls,"NPCFlowConfig")
+            once("close-up "..name.." NPCFlowConfig="..tostring(flowKind))
+            if flowKind~="ObjectProperty" and flowKind~="WeakObjectProperty" and flowKind~="ObjectPtrProperty" then return end
+            flowClass=cls
+        end
+        local data=object(FindFirstOf(name))
+        if not data or classLabel(data)~=name or data:GetFName():ToString():match("^Default__") or
+           not inWorld(data,w) then once("close-up "..name.." outside active world or unavailable");return end
+        local cfg=flowConfig(data,flowKind)
+        if not cfg then once("close-up pedestrian config unavailable on "..name);return end
+        local prop=field(cfg:GetClass(),"CameraHideCheckRadius")
+        if prop~="FloatProperty" and prop~="DoubleProperty" then
+            once("close-up pedestrian camera field unsupported "..tostring(prop));return
+        end
+        local old=cfg.CameraHideCheckRadius
+        if not finite(old) or old<=1 or old>1000 then
+            once("close-up pedestrian radius outside expected range");return
+        end
+        flow={data=data,kind=flowKind,cfg=cfg,id=cfg:GetAddress(),world=w:GetAddress(),saved=old,onFoot=onFoot}
+        cfg.CameraHideCheckRadius=1
+        assert(cfg.CameraHideCheckRadius==1,"pedestrian camera radius rejected")
+        log(("close-up %s CameraHideCheckRadius %.2f -> 1"):format(name,old))
+        if onFoot and not contactConflict then
+            local ok,err=pcall(adjustContact,flow)
+            if not ok then
+                contactConflict=true
+                once("close-up contact control skipped "..tostring(err):sub(1,100))
+                restoreFlow()
+            end
+        end
+    end
+    local function controlFlow(now,w,onFoot)
+        if flow then
+            local h=flow
+            if not w or h.tries or h.onFoot~=onFoot or h.world~=w:GetAddress() or not sameConfig(h) or not object(h.data) then
+                restoreFlow();return
+            end
+            local cfg=flowConfig(h.data,h.kind)
+            if not cfg or cfg:GetAddress()~=h.id then restoreFlow();return end
+            if h.ratio~=nil and cfg.CollisionFadeRatio~=1 then
+                h.ratio,contactConflict=nil,true
+                once("close-up pedestrian contact changed elsewhere, leaving it alone")
+            end
+            if cfg.CameraHideCheckRadius~=1 then
+                flowConflict=true
+                restoreFlow()
+                once("close-up pedestrian radius changed elsewhere, leaving it alone")
+            end
+            return
+        end
+        if not w or flowConflict or now<nextFlow then return end
+        if (closeUp.search or 0)>=4 then return end
+        nextFlow=now+5
+        tryFlow(w,onFoot)
+        if not flow then once("close-up pedestrian config unavailable, using camera and meshes") end
+    end
+    local function collisionCounts()
+        local module=system.CoreModule.CollisionModule
+        local function count(name)
+            local ok,n=pcall(function() return #module[name] end)
+            return ok and tostring(n) or "?"
+        end
+        return count("ActorsNeedDitherBody").."/"..count("ActorsNeedDitherArm").."/"..count("ActorsNeedHide")
+    end
+
+    local function restore(keep)
+        if not keep then
+            closeUp.counts=nil
+            restoreFlow()
+            releaseCamera()
+        end
+        local count=0
+        for id,entry in pairs(changed) do
+            if not keep or not keep[id] then
+                local ok,done=pcall(release,entry)
+                if ok and done then
+                    changed[id]=nil
+                    count=count+1
+                else
+                    entry.tries=(entry.tries or 0)+1
+                    if entry.tries>=3 then
+                        changed[id]=nil
+                        closeUp.failed=true
+                        status(4)
+                        once("close-up restore failed, restart before testing again")
+                    end
+                end
+            end
+        end
+        closeUp.retry=not keep and (next(changed)~=nil or held~=nil or flow~=nil)
+        if count>0 and not keep then log("close-up released meshes="..count) end
+    end
+    function closeUp.clear()
+        restore()
+        nearby,blockedMeshes={},{}
+        closeUp.body=nil
+        closeUp.actor,closeUp.first,closeUp.view,closeUp.summary=nil,nil,nil,nil
+        refresh,report,cursor,batch=0,0,1,nil
+    end
+    local function distance(a,b)
+        if not a or not b or not finite(a.X) or not finite(a.Y) or not finite(a.Z) or
+           not finite(b.X) or not finite(b.Y) or not finite(b.Z) then return math.huge end
+        return (a.X-b.X)^2+(a.Y-b.Y)^2+(a.Z-b.Z)^2
+    end
+    -- Distance to the finite camera arm. Many pedestrian origins are at
+    -- ground level, so allow vertical room for the actor's upper body.
+    local function onArm(p,eye,focus)
+        if not focus then return false end
+        local n=distance(eye,focus)
+        if n<1 or n>1000^2 or distance(eye,p)>1100^2 then return false end
+        local x,y,z=focus.X-eye.X,focus.Y-eye.Y,focus.Z-eye.Z
+        local a,b,c=p.X-eye.X,p.Y-eye.Y,p.Z-eye.Z
+        local t=(a*x+b*y+c*z)/n
+        return t>=0 and t<=1 and (a-t*x)^2+(b-t*y)^2<=85^2 and math.abs(c-t*z)<=145
+    end
+    -- One named class per search. Process large returns in slices on
+    -- subsequent ticks and keep using the previous candidates meanwhile.
+    local function query(pawn,name)
+        local cls=classes[name]
+        if cls==false then return end
+        if not valid(cls) then
+            classes[name]=false
+            cls=FindObject("Class",name)
+            if not valid(cls) or cls:GetFName():ToString()~=name then
+                once("close-up NPC class unavailable "..name);return
+            end
+            classes[name]=cls
+        end
+        local gs=StaticFindObject("/Script/Engine.Default__GameplayStatics")
+        if not valid(gs) then once("close-up NPC query unavailable");return end
+        local list={}
+        closeUp.search=0
+        gs:GetAllActorsOfClass(pawn,cls,list)
+        if #list>512 then once("close-up NPC population limit "..name);return end
+        if not reported[name] then
+            reported[name]=true
+            log("close-up NPC class="..name.." first count="..#list)
+        end
+        -- A parameter wrapper can borrow storage from this call. Only
+        -- carry resolved actor handles into a later batch, rechecking each.
+        for i=1,#list do list[i]=value(list[i]) or false end
+        return cls,list
+    end
+    local function candidate(b,a)
+        if not valid(a) or a.bHidden~=false then return end
+        local id=a:GetAddress()
+        if id==pawnId or b.ids[id] or not a:IsA(b.cls) then return end
+        local p=a:K2_GetActorLocation()
+        local d=distance(b.eye,p)
+        if d<=1600^2 then
+            b.ids[id]=true
+            b.found[#b.found+1]={actor=a,cls=b.cls,name=b.name,id=id,
+                d=b.contact and distance(b.contact,p)<=110^2 and d-2*1600^2 or
+                  onArm(p,b.eye,b.focus) and d-1600^2 or d}
+        end
+    end
+    local function slice()
+        local b=batch
+        local last=math.min(b.at+23,#b.list)
+        for i=b.at,last do
+            local ok=pcall(candidate,b,b.list[i])
+            if not ok then once("close-up skipped unreadable NPC in "..b.name) end
+        end
+        b.at=last+1
+        if last<#b.list then return end
+        batch=nil
+        for _,old in ipairs(nearby) do
+            if old.name~=b.name and not b.ids[old.id] then b.found[#b.found+1]=old end
+        end
+        table.sort(b.found,function(a,c)return a.d<c.d end)
+        while #b.found>24 do b.found[#b.found]=nil end
+        nearby=b.found
+    end
+    local function gather(pawn,eye,focus,contact,now)
+        if batch then slice();return end
+        local name=sources[cursor]
+        cursor=cursor%#sources+1
+        local begin=os.clock()
+        local ok,cls,list=pcall(query,pawn,name)
+        local elapsed=(os.clock()-begin)*1000
+        if closeUp.search then closeUp.search=elapsed end
+        if elapsed>=4 then closeUp.slowSource=name end
+        -- Keep approximately the old per-class cadence with three sources.
+        refresh=now+(elapsed>=4 and 1.25 or 0.40)
+        if elapsed>=4 then once(("close-up slow NPC lookup %s %.1f ms"):format(name,elapsed)) end
+        if not ok then once("close-up NPC query failed "..name.." "..tostring(cls):sub(1,100)) end
+        local function point(p) if p then return {X=p.X,Y=p.Y,Z=p.Z} end end
+        batch={name=name,cls=cls,list=list or {},at=1,eye=point(eye),focus=point(focus),contact=point(contact),ids={},found={}}
+        slice()
+    end
+    local function eligible(a,world)
+        if not valid(a) or a.bHidden~=false or a:GetAddress()==pawnId then return end
+        local w=a:GetWorld()
+        if not valid(w) or w:GetAddress()~=world then return end
+        if a:IsA(engineType("Pawn")) and a:IsPlayerControlled()~=false then return end
+        return true
+    end
+    local function nearbyNpc(item,eye,focus,contact,world)
+        local a=item.actor
+        if not valid(a) or a:GetAddress()~=item.id or not valid(item.cls) or not a:IsA(item.cls) then return end
+        local p=a:K2_GetActorLocation()
+        local between=onArm(p,eye,focus)
+        -- Continue to cover the pedestrian as they cross the player and
+        -- leave the finite arm, even if the camera is zoomed far out.
+        local overlap=contact and distance(contact,p)<=110^2
+        if not overlap and not between and distance(eye,p)>320^2 then return end
+        if eligible(a,world) then return overlap and 1 or between and 2 or 3,between end
+    end
+    local function collect(actor,kind,keep,stats)
+        local id=actor:GetAddress()
+        local parts=actor:K2_GetComponentsByClass(meshClass)
+        if type(parts)~="table" or #parts>96 then return end
+        for _,item in pairs(parts) do
+            local mesh=value(item)
+            if ownerOf(mesh)==id and mesh.bVisible~=false and mesh.bHiddenInGame==false and mesh.bOwnerNoSee==false and
+               (kind~="body" or (not first.changed[mesh:GetAddress()] and bodyPart(mesh))) and
+               (mesh:IsA(engineType("SkinnedMeshComponent")) or
+                (mesh:IsA(engineType("StaticMeshComponent")) and
+                 not mesh:IsA(engineType("InstancedStaticMeshComponent")))) then
+                local key=mesh:GetAddress()
+                local old=mesh.DitherByCameraOption
+                local entry=changed[key]
+                if entry and (entry.owner~=id or old~=entry.applied) then
+                    changed[key]=nil
+                    blockedMeshes[key]=true
+                    once("close-up mesh changed elsewhere, leaving it alone")
+                end
+                if not blockedMeshes[key] and (old==enum.FollowMesh or old==enum.ForceOn or old==enum.ForceOff) then
+                    if old~=enum.ForceOff and not mesh.SetDitherByCameraOption then
+                        blockedMeshes[key]=true
+                        once("close-up setter missing on "..classLabel(mesh))
+                    elseif old~=enum.ForceOff then
+                        -- Record ownership before the call in case the setter throws.
+                        changed[key]={mesh=mesh,owner=id,id=key,previous=old,applied=enum.ForceOff}
+                        mesh:SetDitherByCameraOption(enum.ForceOff)
+                        if mesh.DitherByCameraOption~=enum.ForceOff then
+                            blockedMeshes[key]=true
+                            once("close-up setter rejected on "..classLabel(mesh))
+                        end
+                    end
+                    if not blockedMeshes[key] then
+                        stats[kind]=stats[kind]+1
+                        if changed[key] then keep[key]=true;stats.owned=stats.owned+1 end
+                    end
+                end
+            end
+        end
+    end
+    -- An optional actor may despawn or reject a call. Restore any partial
+    -- changes through the normal owner checks without disabling Body.
+    local function collectOptional(a,kind,keep,stats)
+        local ok,err=pcall(collect,a,kind,keep,stats)
+        if not ok then once("close-up "..kind.." skipped "..tostring(err):sub(1,100)) end
+    end
+    local function actorWorld(actor)
+        local world=actor:GetWorld()
+        if valid(world) then return world:GetAddress() end
+    end
+    -- A mounted controller owns the mount. Only consider a separate rider
+    -- if it was our own last on-foot pawn and is still attached to this mount.
+    local function attachedRider(pawn,eye)
+        local a=closeUp.foot
+        if not valid(a) or a:GetAddress()==pawnId or a.bHidden~=false or
+           distance(eye,a:K2_GetActorLocation())>450^2 then return end
+        local parent=a:GetAttachParentActor()
+        if not valid(parent) or parent:GetAddress()~=pawnId then return end
+        local controller=a:GetController()
+        if valid(controller) and controller:GetAddress()~=pc:GetAddress() then return end
+        local world=actorWorld(pawn)
+        if world and actorWorld(a)==world then return a end
+    end
+    local function update(now,pawn,manager)
+        if not enum and now>=(closeUp.nextEnum or 0) then
+            closeUp.nextEnum=now+3
+            enum=resolve()
+        end
+        if not valid(meshClass) then meshClass=StaticFindObject("/Script/Engine.MeshComponent") end
+        local useMeshes=enum and valid(meshClass)
+        if not useMeshes then once("close-up camera enum or mesh class missing") end
+        local eye=manager:GetCameraLocation()
+        local keep,stats={},{owned=0,player=0,rider=0,npc=0,body=0}
+        -- First person already decides which player meshes are hidden. The
+        -- local pawn covers the controlled character or the current mount.
+        local pos=pawn:K2_GetActorLocation()
+        local inRange=distance(eye,pos)<=450^2
+        local third=not first.owner and not first.pending and target~=1
+        local focus=third and distance(eye,pos)<=1000^2 and pos or nil
+        local onFoot=profile=="foot" and not riding and not first.rider
+        local contact=onFoot and (focus or (first.owner==pawnId and target==1 and inRange and pos)) or nil
+        local localNear=not first.owner and inRange
+        if useMeshes and localNear and pawn.bHidden~=true then collect(pawn,"player",keep,stats) end
+        local bodyNear=closeUp.body and inRange and pawn.bHidden~=true
+        if useMeshes and bodyNear then collect(pawn,"body",keep,stats) end
+        if useMeshes and riding and localNear then
+            local ok,rider=pcall(attachedRider,pawn,eye)
+            if ok and rider then collect(rider,"rider",keep,stats) end
+        end
+        if now>=refresh or batch then gather(pawn,eye,focus,contact,now) end
+        local actors,walking,between,touching=0,0,0,0
+        local okWorld,w=pcall(function() return pawn:GetWorld() end)
+        if not okWorld or not object(w) then
+            w=nil
+            once("close-up NPC world unavailable")
+        else
+            local world=w:GetAddress()
+            local selected={}
+            for _,item in ipairs(nearby) do
+                local ok,rank,crossing=pcall(nearbyNpc,item,eye,focus,contact,world)
+                if ok and rank then
+                    selected[#selected+1]={item=item,rank=rank,crossing=crossing}
+                elseif not ok then once("close-up NPC check skipped "..tostring(rank):sub(1,120)) end
+            end
+            -- A walker can step in front of the player between class queries.
+            -- Recheck and prioritize crossings on every visibility update.
+            for rank=1,3 do
+                for _,hit in ipairs(selected) do
+                    if actors>=8 then break end
+                    if rank==hit.rank then
+                        local item=hit.item
+                        actors=actors+1
+                        if item.name=="HumanFlowActor" then walking=walking+1 end
+                        if rank==1 then touching=touching+1 end
+                        if hit.crossing then between=between+1 end
+                        if useMeshes then collectOptional(item.actor,"npc",keep,stats) end
+                    end
+                end
+            end
+        end
+        restore(keep)
+        -- Keep the third-person camera request steady even at 800. The
+        -- engine can empty its dither lists as soon as the request succeeds.
+        -- In first person only a cleared, visible Body can opt in.
+        local close=focus~=nil or localNear or bodyNear or actors>0
+        local wantsCamera=(focus~=nil or bodyNear) and not closeUp.failed and valid(system)
+        if wantsCamera and classLabel(system)~="SPCameraGameSystem" then
+            once("close-up unexpected camera system "..classLabel(system))
+            wantsCamera=false
+        end
+        controlCamera(wantsCamera)
+        -- In first person, only the NPC-specific controls follow the player.
+        -- Hidden, Body clearance and the mounted view retain their own rules.
+        local footView=onFoot and contact and first.owner==pawnId and target==1 and
+            not cameraFailed and not closeUp.failed and valid(system) and classLabel(system)=="SPCameraGameSystem"
+        local useFlow=footView or (focus and held and not held.tries and wantsCamera)
+        local begin=os.clock()
+        local ok,err=pcall(controlFlow,now,useFlow and w or nil,onFoot)
+        closeUp.flowCost=(os.clock()-begin)*1000
+        if not ok then
+            flowConflict=true
+            restoreFlow()
+            once("close-up pedestrian control skipped "..tostring(err):sub(1,120))
+        end
+        local summary=("mode=%s first=%s local=%d rider=%d nearby=%d npcMeshes=%d ours=%d camera=%d body=%d"):format(
+            profile,tostring(first.owner~=nil),stats.player,stats.rider,actors,stats.npc,stats.owned,
+            held and 1 or 0,stats.body)
+        summary=summary..(" walkers=%d between=%d contactNear=%d flow=%d contactOverride=%d"):format(
+            walking,between,touching,flow and 1 or 0,flow and flow.ratio~=nil and 1 or 0)
+        if now>=report and close then
+            local ok,counts=pcall(collisionCounts)
+            if ok and counts~=closeUp.counts then
+                log("close-up collision body/arm/hide="..counts)
+                closeUp.counts=counts
+            end
+        end
+        if now>=report then
+            if summary~=closeUp.summary then
+                log("close-up "..summary)
+                closeUp.summary=summary
+            end
+            report=now+0.65
+        end
+        if closeUp.failed then status(4)
+        elseif close and (((third or bodyNear) and not held) or
+               (not third and not bodyNear and stats.npc==0)) then status(2)
+        else status(1) end
+    end
+    function closeUp.frame(now)
+        local function pause()
+            if closeUp.actor or next(changed) or held or flow then closeUp.clear() end
+            closeUp.after=0
+        end
+        if held and (not valid(system) or system:GetAddress()~=held.id) then pause();return end
+        if not late.bridge and closeUp.on==1 then status(2) end
+        if closeUp.failed or closeUp.on~=1 or enabled~=1 or not late.bridge or not ready or stopped or active~=1 or
+           (profile~="foot" and profile~="mount") or first.pending or battle.aim or battle.pending or
+           battle.state~=0 or late.exit or not valid(pc) or pc.bCinematicMode==true or
+           (pc.bShowMouseCursor==true and not open) then pause();return end
+        local pawn,manager,view=pc.Pawn,pc.PlayerCameraManager,pc:GetViewTarget()
+        if not valid(pawn) or pawn:GetAddress()~=pawnId or not valid(manager) or not valid(view) or
+           not pc:IsLocalController() or not pawn:IsLocallyControlled() then pause();return end
+        local v=view:GetAddress()
+        if closeUp.actor~=pawnId or closeUp.view~=v or closeUp.first~=first.owner or
+           closeUp.manager~=manager:GetAddress() or closeUp.profile~=profile then
+            pause()
+            if classLabel(manager)~="SPPlayerCameraManager" or
+               (v~=pawnId and classLabel(view)~="SPCameraManagerProxyActor") then return end
+            closeUp.actor,closeUp.view,closeUp.first=pawnId,v,first.owner
+            closeUp.manager,closeUp.profile=manager:GetAddress(),profile
+        end
+        if profile=="foot" then closeUp.foot=pawn end
+        if closeUp.retry then restore();return end
+        local body=profile=="foot" and not riding and not first.rider and allowFirst==2 and
+            first.owner==pawnId and target==1 and first.downView==true and (first.shown or 0)>0
+        if closeUp.body~=body then
+            -- Do not wait for the next 160 ms poll when Body appears or hides.
+            closeUp.body=body
+            closeUp.after,report=0,0
+        end
+        if now<closeUp.after then
+            if batch then slice() end
+            return
+        end
+        closeUp.after=now+0.16
+        -- Query the existing companion read-only to avoid competing with an
+        -- external ASI. No manager distance changes are requested.
+        local result=late.bridge(closeUp.manager,0)
+        if result=="external" or result=="disabled" or result=="conflict" or
+           (result~="ready" and not tostring(result):match("^unavailable")) then
+            restore()
+            status(result=="external" and 3 or 4)
+            once("close-up paused "..tostring(result))
+            closeUp.after=now+2;refresh,nearby,batch=0,{},nil;return
+        end
+        update(now,pawn,manager)
     end
 end
 -- The native pass checks both endpoints against this tick's swept volume.
@@ -2407,11 +3075,14 @@ local function frame()
     if due and not hold then scan(now) end
     if (first.owner or first.pending) and (stopped or not ready) then leaveFirst(now,"camera unavailable") end
     if stopped then closePanel() end
-    if late.bridge and closeUp.status~=4 and (now>=closeUp.after or closeUp.on==1) then
-        local ok=pcall(closeUpFrame,now)
+    if closeUp.on==1 or closeUp.actor or closeUp.retry then
+        local started=os.clock()
+        local ok,err=pcall(closeUp.frame,now)
+        closeUp.cost=(os.clock()-started)*1000
         if not ok then
-            closeUp.status=4
-            once("close-up control unavailable this session")
+            closeUp.failed,closeUp.status=true,4
+            closeUp.clear()
+            once("close-up control paused "..tostring(err):sub(1,140))
             if open then redraw(false) end
         end
     end
@@ -2436,19 +3107,27 @@ end
 local failures=0
 local function tick()
     if stopped then
+        if closeUp.actor or closeUp.retry then closeUp.clear() end
         if next(first.changed) and os.clock()>=first.retry then restoreMeshes(os.clock()) end
         return
     end
+    local begin=os.clock()
+    closeUp.cost,closeUp.search,closeUp.flowCost,closeUp.slowSource=0,nil,nil,nil
     local ok,err=pcall(frame)
-    if ok then failures=0;return end
+    if ok then
+        failures=0
+        if not baseline then closeUp.timing(begin,closeUp.cost) end
+        return
+    end
     first.resume=nil
+    closeUp.clear()
     leaveFirst(os.clock(),"driver error")
     failures=failures+1
     once("check: "..tostring(err))
     if failures>=5 then stopped=true;closePanel();log("disabled after repeated errors") end
 end
 local ok,handle=pcall(LoopInGameThreadAfterFrames,1,tick)
-if ok then log(("started v6.15.7 preview, wheel range 40..%d, target=%d active=%d sensitivity=%d firstPerson=%d shoulder=%d"):format(maximum,target,active,sensitivity,allowFirst,shoulder))
+if ok then log(("started v6.16.4 preview, wheel range 40..%d, target=%d active=%d sensitivity=%d firstPerson=%d shoulder=%d"):format(maximum,target,active,sensitivity,allowFirst,shoulder))
     if not baseline then
         log(late.bridge and "viewport registered, waiting for a camera sample" or "viewport unavailable, using presets")
     end

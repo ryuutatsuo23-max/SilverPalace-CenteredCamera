@@ -37,7 +37,7 @@ try {
     if($LASTEXITCODE){throw 'Menu test build failed'}
     & "$build\MenuTest.exe"
     if($LASTEXITCODE){throw 'Menu tests failed'}
-    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /LD /Fe:menu-v6151.dll ..\menu.cpp UE4SS.lib user32.lib gdi32.lib /link /Brepro /DYNAMICBASE /NXCOMPAT
+    cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /LD /Fe:menu-v6164.dll ..\menu.cpp UE4SS.lib user32.lib gdi32.lib /link /Brepro /DYNAMICBASE /NXCOMPAT
     if($LASTEXITCODE){throw 'Menu build failed'}
     cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /DCAMERA_FIRST_PERSON /DCAMERA_CURVE_TYPES /DCAMERA_MOUNT /DCAMERA_FLIGHT /Fe:CameraPreviewTest.exe ..\test.cpp
     if($LASTEXITCODE){throw 'Preview camera test build failed'}
@@ -70,7 +70,7 @@ try {
     if($LASTEXITCODE){throw 'Map property imports failed'}
     cl.exe /nologo /std:c++20 /utf-8 /EHsc /MD /W4 /WX /O2 /DCAMERA_FIRST_PERSON /DCAMERA_CURVE_TYPES /DCAMERA_MOUNT /DCAMERA_FLIGHT /DCAMERA_VIEWPORT /LD /Fe:centered-v6157.dll ..\camera.cpp UE4SS.lib CurveTypes.lib /link /Brepro /DYNAMICBASE /NXCOMPAT
     if($LASTEXITCODE){throw 'Preview camera build failed'}
-    Get-FileHash -LiteralPath "$build\menu-v6151.dll","$build\centered-v6157.dll" | Format-List
+    Get-FileHash -LiteralPath "$build\menu-v6164.dll","$build\centered-v6157.dll" | Format-List
 } finally { Pop-Location }
 
 # Use deterministic Roslyn output targeting .NET Framework. No SDK needed to run setup.
