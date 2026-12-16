@@ -1,0 +1,1 @@
+Enabled by the presence of this file. Remove it with the game closed to disable CenteredCamera.

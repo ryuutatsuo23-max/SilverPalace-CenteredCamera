@@ -1,0 +1,4 @@
+* text=auto eol=lf
+UE4SS-settings.ini -text whitespace=cr-at-eol
+enabled.txt -text whitespace=cr-at-eol
+main.lua -text
