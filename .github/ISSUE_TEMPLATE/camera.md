@@ -1,6 +1,6 @@
 ---
 name: Camera problem
-about: Report a camera, menu or installer problem
+about: Report a camera, menu or visibility problem
 ---
 
 **What happened, and what did you expect?**
@@ -9,15 +9,9 @@ about: Report a camera, menu or installer problem
 Include the last few actions before the problem. Does it happen every time?
 
 **Your setup**
-- Game version and CenteredCamera version
-- Launcher and other camera mods, if any
-- On foot, mounted, flying, boosting or in combat
-- Selected zoom, shoulder setting and first-person mode
-- Menu status if you switched the mod off or on
-
-For fading or stutters, was Censor on or off? What was close to the camera, and did switching Censor change the result?
-For flight, were you turning, releasing boost or running out of stamina?
-For combat, did you aim, switch characters, use an Ultimate or leave combat?
-If it jumped, what were your combat and on-foot zoom distances?
+- Game version, Camera+ version, launcher and other camera or visibility mods
+- On foot indoors or outdoors, mounted, flying, in combat or using F6
+- Zoom and sensitivity, Shoulder view, First person and Show body settings
+- For F6, did you enter while walking? Did moving the camera help?
 
 A short SFW clip or screenshot helps. Please hide your UID and other personal details. Avoid posting full logs or crash dumps.

@@ -1,58 +1,46 @@
-# Silver Palace Camera+
+# Silver Palace Camera+ v6.17.0 for Aurora
 
-Keep your character centered, zoom while riding or flying, and switch to first person on foot. Press **Home** for **On foot**, **Mount** and **Combat** settings.
+Zoom from a close-up to a wide view, ride or fly with the camera centered, or switch to an over-the-shoulder view on foot. Camera+ includes Censor Remover v0.3.3 and the F6 fixes. **Install Camera+ on its own. No UE4SS required.**
 
-**Formerly CenteredCamera.** The installer, mod folder and preferences still use the CenteredCamera name. Existing installs and download links continue to work.
+[Download Camera+ for Aurora](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/releases/download/v6.17.0/SilverPalace-CameraPlus-Aurora-v6.17.0.zip) · [Release notes](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/releases/tag/v6.17.0) · [Report a problem](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/issues/new?template=camera.md)
 
-**[Download V6.16.4 for Windows x64](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/releases/download/v6.16.4/CenteredCamera-V6.16.4-Install.zip)** · [Release notes](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/releases/tag/v6.16.4) · [Report a problem](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/issues/new?template=camera.md)
+**First person is experimental and a work in progress.** It starts off. Some characters, outfits and animations may clip or have limited body support.
 
-Tested on **Silver Palace Global 1.0.1.11** with Aurora. This unofficial, unsigned mod uses UE4SS to change camera and visibility settings in memory. Crashes and account bans are possible.
+## Install or switch editions
 
-## New in V6.16.4
+1. Close Silver Palace. Disable any earlier Camera+ or CenteredCamera install, including test builds and the legacy UE4SS version. Disable Censor Toggle, Censor Remover, Solid Characters and other mods replacing the same navigation or camera files.
+2. In Aurora, choose **Add Mods → Install from Archive** and select the Camera+ ZIP. Keep the PAK, UTOC and UCAS together. The GitHub source archives are for developers.
+3. Enable Camera+ and launch through Aurora. To uninstall, close the game, disable Camera+ in Aurora and relaunch.
 
-**Keep visible up close** is now the **Censor** switch next to **Mod on**. Open **Home**, hold **Alt** and click it from any tab. This controls camera fading only. It leaves outfits and game assets alone.
+Prefer the original camera or a simple centered view? Choose one [standalone Censor Remover edition](https://github.com/ryuutatsuo23-max/SilverPalace-CensorToggle/releases/tag/v0.3.3) instead. Use only one edition at a time.
 
-| Setting | What to expect |
+## Controls
+
+Press **Home** during exploration to open or close settings. Hold **Alt** to click a switch, drag the panel by its title or click **X**. Release Alt for mouse look. On the keyboard, **Up/Down** select a row and **Right** applies it.
+
+| Setting | How it works |
 | --- | --- |
-| **Censor on** | The game handles fading. This is the default for new installs. |
-| **Censor off** | Your character, nearby pedestrians and your mount stay visible up close. Pedestrians can walk through you without turning transparent. Trees and other scenery can still fade so you can see your character. |
+| First person | Try the eye-level view on foot indoors or outside. Use **+ / −** or **Left** to show or hide its two options. Closing the menu leaves your view active. |
+| ↳ Scroll out to exit | One outward notch returns to the previous zoom. Turn this off to exit with the First person switch. |
+| ↳ Show body | Optional in first person. Look down to see the body while the head stays hidden. This resets when you leave first person. Turn it off if the view clips. |
+| Shoulder view | Frames your character on the left in third person on foot. Switch it off for a centered view. |
+| Scroll sensitivity | Use **< / >** or **Left/Right** to cycle through Game, Fine, Normal and Fast on foot. Fine makes the smallest adjustments. |
+| Menu key | Select the row, release Alt and press a free key within 12 seconds. Esc cancels. Hold **Home** for two seconds in gameplay to restore the default. |
 
-If you enabled **Keep visible up close** in V6.15.7, your saved choice now appears as **Censor off**. You can use it with third person or first-person **Body**. **Hidden** still hides your own character. Avoid combining it with a separate visibility mod.
+The mouse wheel works with the panel open or closed. The menu key and sensitivity are saved. Outdoor zoom ranges from 100 to 800 on foot and 200 to 800 mounted, including flight boost. Indoor zoom is 120 to 180. Walls and the game's own transitions can limit your view.
 
-This release also removes a repeated NPC search that caused periodic stalls in testing. It keeps boost zoom, combat transitions and the three menu styles.
+## Camera Mode and limits
 
-## Install or update
+- Mounting, switching characters, combat and F6 can end first person. The game controls special scenes and combat framing.
+- In F6 Camera Mode, nearby NPCs already protected while walking can stay solid when the scene freezes with the lens close, even before you move it. If another NPC fades, move the lens slightly or leave with Esc and reopen F6 while standing still.
+- Scenery can still fade. Brief character fading is possible during or after combat, especially when looking straight up between attacks. Dialogue and menus can pause visibility changes. Outfits are unchanged.
 
-1. Close the game. Disable the separate CameraUnlock mod if you use it.
-2. Extract **CenteredCamera-V6.16.4-Install.zip** outside the game folder. Keep **Setup.exe** and **Files** together.
-3. Run **Setup.exe**, check the game folder and click **Install / update**. Launch the game as usual.
+The Aurora test build was playtested on Silver Palace Global for Windows x64, including indoor and outdoor frozen F6 openings. The public package was verified offline. This unofficial mod carries a risk of crashes or account penalties. If startup or quest tracking breaks after an update, disable it and relaunch.
 
-UE4SS is included. Setup upgrades standard V5, V6.14, V6.14.1 and V6.15.7 installs and keeps your preferences. If Setup flags a conflict, check the file before continuing.
+For support, include the game version, mod version, other active mods and steps to reproduce the issue. Local settings are in `DragoHorse_CameraPlusControls.txt` under `SilverPalace/Saved`. The CameraPlusStatus, CensorStatus and AnglesStatus reports there record requests and readings. Hide your UID and local paths before sharing.
 
-**Using other mods?** Setup enables the shared UE4SS viewport tick for flight and combat. It backs up recognized settings before changing them and stops on unknown settings. [How to restore the previous setting](PackageReadme.txt)
+## Credits and source
 
-## Choose your menu
+By **DragoHorse**. Thanks to **Murasaki** for [Solid Characters v2 and Free Camera Pitch](https://github.com/MurasakiYou/silver-palace-bureau/releases/tag/v1.0.0). Both MIT notices are included. Silver Palace and its assets belong to their owners.
 
-![Compact camera menu with direct choices](docs/compact.png)
-
-**Compact** opens by default. Hold **Alt** and click **Style** to try [Nocturne](docs/nocturne.png) or [Ivory](docs/ivory.png). The menu remembers your choice. The highlighted tab is the one you’re editing. A small diamond marks the camera currently in use.
-
-## Play
-
-- **Scroll up** to zoom in and **down** to zoom out. The maximum is 800. Walls can push the camera closer.
-- **Flight** uses your Mount settings. Scroll from 200 to 800 while boosting. In combat, the camera eases back to center after switches and returns to your on-foot zoom when the fight ends. The game controls aiming and Ultimate animations.
-- **Home** opens and closes settings. Hold **Alt** to click a choice or drag the title. You can also use the arrow keys and **Page Up / Page Down**. Preferences save automatically.
-- **First person** is optional. Under **On foot**, set **First person** to **Hidden** or **Body**, scroll in to 40, pause and scroll in once more. Scroll out to exit. For riding, enable **First person** under **Mount** and scroll past 200 on the ground.
-- **To switch off**, return to third person and open **Home**. Hold **Alt** and click **Mod on** in the top right of any tab. This also works while mounted. Home stays available. If you see **Restart needed**, restart the game to apply the change.
-
-## Known issues
-
-The visibility switch pauses during recognized combat, aiming and cinematic cameras. At very close range the camera can still pass inside a model. Walls and tight spaces can move the camera closer. Combat detection and first person are experimental. A skill or cutscene can take over, and the mod may miss a fight. In **Body** view you might see your collar when starting or stopping a sprint. Try **Hidden** if it gets in the way.
-
-## After a game update
-
-Run **Check** before playing. If the game build has changed, **Check** leaves the existing mod in place. Close the game, choose **Remove V6.16.4** and wait for a compatible release. Removal keeps your preferences, the shared UE4SS loader and its settings.
-
-[Controls and full removal](PackageReadme.txt) · [Verify or build from source](BUILD.md) · [MIT license](LICENSE)
-
-Created by DragoHorse, with thanks to [Rlcc7000](https://gamebanana.com/mods/757479) for the original CameraUnlock research and the [UE4SS team](https://github.com/UE4SS-RE/RE-UE4SS) for the runtime.
+[Build the Aurora edition](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/tree/v6.17.0/aurora) · [Previous UE4SS edition and its separate instructions](https://github.com/ryuutatsuo23-max/SilverPalace-CenteredCamera/tree/v6.16.4)
