@@ -16,7 +16,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUT = ROOT / 'build'
 CENTERED = OUT / 'SilverPalace-CensorRemover-Centered-Unlocked-Angles-Aurora-v0.3.3.zip'
-VERSION = '6.17.0'
+VERSION = '6.18.0'
 ZIP = OUT / f'SilverPalace-CameraPlus-Aurora-v{VERSION}.zip'
 PAK = STEM + '.pak'
 MOUNT = 'SilverPalace/Content/ScriptBytecode/PC/'
@@ -29,6 +29,28 @@ def safe(path):
     check(path.resolve() == path and path.is_relative_to(OUT) and not path.is_symlink(),
           'Unexpected build path')
     return path
+
+
+def with_camera(driver, camera):
+    # The measured lens distance includes the pivot and can exceed the
+    # spring arm at extended zoom. Keep the original cap in other modes.
+    check(driver.endswith(b'\nreturn Nav\n'), 'Unexpected module return')
+    source = driver.removesuffix(b'return Nav\n')
+    origin = b'local origin = {}'
+    limit = b'        if distance2(center, eye) > 1000^2 then return end'
+    check(source.count(origin) == source.count(limit) == 1, 'Unexpected visibility driver')
+    source = source.replace(origin, b'local explorationControls\n' + origin)
+    return source.replace(limit, b"""        -- Extended zoom caps the arm at 1000. The pivot, pitch and user
+        -- offsets can put the actual lens farther away (1016.8 at the fountain).
+        -- Only extend the exploration check. Keep the same NPC selection,
+        -- photo ownership checks and query budget.
+        local span = distance2(center, eye)
+        if not (span <= 1000^2) then
+            if not (span <= 1200^2) or (profile ~= "foot" and profile ~= "mount") then return end
+            -- The visibility tick can precede the panel's first preference load.
+            explorationControls.load()
+            if not explorationControls.extended then return end
+        end""") + camera
 
 
 def build(repak, check_only):
@@ -56,9 +78,8 @@ def build(repak, check_only):
         pak = safe(work / 'original.pak')
         pak.write_bytes(original[PAK])
         payloads = modules(pak)
-        check(payloads[NAV].endswith(b'\nreturn Nav\n'), 'Unexpected module return')
         module = (HERE / 'CameraPlus.lua').read_text(encoding='utf-8').encode()
-        payloads[NAV] = payloads[NAV].removesuffix(b'return Nav\n') + module
+        payloads[NAV] = with_camera(payloads[NAV], module)
         stage = safe(work / 'source')
         for key, data in payloads.items():
             dest = safe(stage / key)
@@ -69,11 +90,12 @@ def build(repak, check_only):
         meta = dict(Name='Camera+', Version=VERSION,
                     Author='DragoHorse + Murasaki (camera configs and navigation)')
         files = {
-            PAK: packed.read_bytes(), TOC: camera[TOC], CAS: camera[CAS],
-            'mod.json': (json.dumps(meta, indent=2) + '\n').encode(),
-            'README.md': (ROOT / 'README.md').read_text(encoding='utf-8').encode(),
+            TOC: camera[TOC], CAS: camera[CAS],
             'LICENSE.txt': original['LICENSE.txt'],
             'LICENSE-Murasaki.txt': original['LICENSE-Murasaki.txt'],
+            PAK: packed.read_bytes(),
+            'mod.json': (json.dumps(meta, indent=2) + '\n').encode(),
+            'README.md': (HERE / 'GUIDE.md').read_text(encoding='utf-8').encode(),
         }
         buf = BytesIO()
         with ZipFile(buf, 'w') as archive:
@@ -88,9 +110,10 @@ def build(repak, check_only):
             got = modules(verify)
             check(got == payloads, 'Packaged scripts changed')
             LuaRuntime(encoding=None).compile(got[NAV])
-            check(all(x in got[NAV] for x in (b'V6.17.0', b'EXPERIMENTAL', b'"Show body"',
+            check(all(x in got[NAV] for x in (b'V6.18.0', b'EXPERIMENTAL', b'"Show body"',
+                  b'"Camera height"', b'"Shoulder offset"', b'"Shoulder key"', b'"Extended zoom"',
                   b'frozen close=retained', b'Censor Remover Aurora 0.3.3')) and
-                  all(x not in got[NAV] for x in (b'"TOOLS"', b'SURVEY ', b'markedUntil')),
+                  all(x not in got[NAV] for x in (b'"TOOLS"', b'SURVEY ', b'markedUntil', b'CameraTrace', b'Face view')),
                   'Incorrect public interface')
     digest = sha256(result).hexdigest()
     outputs = {ZIP: result, ZIP.with_suffix('.zip.sha256'): f'{digest}  {ZIP.name}\n'.encode()}

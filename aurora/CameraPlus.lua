@@ -1,4 +1,3 @@
--- Camera+ for Aurora. Appended to the shared visibility module before its final return.
 do
 local function bodyPart(label)
     if type(label)~="string" or #label>96 then return false,"unknown" end
@@ -147,7 +146,7 @@ return function(api)
         local dpi=static("UWidgetLayoutLibrary","GetViewportScale",pc)
         if not (screen and dpi and dpi>0 and screen.X>0 and screen.Y>0) then return false end
         local w,h=screen.X/dpi,screen.Y/dpi
-        local s=math.min(1.2,w/620,h/550)
+        local s=math.min(1.2,w/620,h/(api.panelHeight+36))
         if s<0.6 then return false end
         local function new(t)
             local item=assert(UE.NewObject(t,host))
@@ -186,18 +185,12 @@ return function(api)
         local line=color(.076,.124,.163,1)
         local off=color(.088,.138,.185,1)
         local warn=color(.124,.077,.032,1)
-        -- Two drawing layers keep the children and everything below them
-        -- together. Hit targets remain siblings so dragging still works.
-        local branch,tail=new(UE.UCanvasPanel),new(UE.UCanvasPanel)
-        place(panel,branch,0,0,374,api.panelHeight,3)
-        local lower=place(panel,tail,0,0,374,api.panelHeight,3)
-        local function layer(y)
-            return y>=224 and tail or y>=140 and y<220 and branch or panel
-        end
+        -- Build once. Only the selected tab and its active hit boxes show.
+        local layer=panel
         local function box(x,y,width,height,c,z)
             local shape=new(UE.UImage)
             shape:SetColorAndOpacity(c)
-            return shape,place(layer(y),shape,x,y,width,height,z or 1)
+            return shape,place(layer,shape,x,y,width,height,z or 1)
         end
         local function text(x,y,width,size,c)
             local item=new(UE.UTextBlock)
@@ -207,7 +200,7 @@ return function(api)
             local tint=UE.FSlateColor()
             tint.SpecifiedColor=c
             item:SetColorAndOpacity(tint)
-            place(layer(y),item,x,y,width,size+10,5)
+            place(layer,item,x,y,width,size+10,5)
             local previous
             local function write(value)
                 if previous~=value then item:SetText(value);previous=value end
@@ -228,38 +221,47 @@ return function(api)
         box(27,30,12,2,mint)
         box(32,25,2,12,mint)
         text(59,15,127,24,white)("Camera+")
-        text(182,23,106,12,dim)("V6.17.0")
+        text(182,23,106,12,dim)("V6.18.0")
         local closeBox=box(327,15,30,30,tile)
         text(336,19,21,17,white)("X")
         local mode=text(18,54,78,14,mint)
         box(97,55,1,16,line)
         local info=text(109,54,253,14,dim)
-        local function heading(y,name,x)
-            text(18,y,113,12,gold)(name)
-            box(x,y+8,358-x,1,line)
+        local tabs,rules,pages={},{},{}
+        for i,name in ipairs(api.tabs) do
+            local x,y,width,height=api.hitbox(api.faster+i)
+            tabs[i]=box(x,y,width,height,tile)
+            rules[i]=box(x,y+height-2,width,2,line,2)
+            text(x+(i==1 and 58 or 40),y+6,width-60,15,white)(name)
+            pages[i]=new(UE.UCanvasPanel)
+            place(panel,pages[i],0,0,374,api.panelHeight,3)
+            pages[i]:SetVisibility(UE.ESlateVisibility.Collapsed)
         end
-        heading(80,"CAMERA",83)
-        heading(269,"CONTROLS",104)
-        local foldIcon=text(27,104,22,22,mint)
+        local branch=new(UE.UCanvasPanel)
+        place(pages[2],branch,0,0,374,api.panelHeight,3)
+        layer=pages[2]
+        local foldIcon=text(27,api.rowY[1]+4,22,22,mint)
         local rows,values,titles,labels,switches,knobs={},{},{},{},{},{}
         local names=api.rows
-        local slowerBox,fasterBox
+        local arrows={}
         for i=1,#names do
             local x,y,width,height=16,api.rowY[i],342,36
+            local child=api.pageOf[i]==2 and i~=1
+            layer=child and branch or pages[api.pageOf[i]]
             rows[i]=box(x,y,width,height,tile)
-            local child=i==2 or i==3
             if child then box(33,y,2,36,mint,2) end
             titles[i],labels[i]=text(i==1 and 48 or child and 43 or 25,y+7,i==1 and 114 or 197,i==1 and 16 or 17,white)
             if i==1 then
                 box(162,y+7,105,22,warn,2)
                 text(169,y+11,98,11,gold)("EXPERIMENTAL")
             end
-            if i>=5 then
-                if i==5 then
-                    local left=api.hitbox(api.slower)
-                    local right=api.hitbox(api.faster)
-                    slowerBox=box(left+3,y+4,30,28,navy,2)
-                    fasterBox=box(right+3,y+4,30,28,navy,2)
+            if (i>=5 and i<=7) or i>=9 then
+                if i==5 or i>=9 then
+                    local lower=i==5 and api.slower or api.lower+(i-9)*3
+                    local left=api.hitbox(lower)
+                    local right=api.hitbox(lower+2)
+                    arrows[lower]=box(left+3,y+4,30,28,navy,2)
+                    arrows[lower+2]=box(right+3,y+4,30,28,navy,2)
                     text(left+12,y+7,16,17,mint)("<")
                     text(right+12,y+7,16,17,mint)(">")
                     values[i]=text(left+41,y+8,59,15,white)
@@ -274,22 +276,25 @@ return function(api)
                 values[i]=text(276,y+8,72,15,white)
             end
         end
-        local count=text(18,379,50,14,mint)
-        local note=text(67,379,295,14,white)
-        box(17,403,340,1,line)
-        text(18,410,340,14,mint)("Hold Alt to click a row or drag the title")
+        layer=new(UE.UCanvasPanel)
+        local lower=place(panel,layer,0,0,374,api.panelHeight,3)
+        local footer=api.panelHeight-75
+        local count=text(18,footer,50,14,mint)
+        local note=text(67,footer,295,14,white)
+        box(17,footer+24,340,1,line)
+        text(18,footer+31,340,13,mint)("PgUp/PgDn   Tabs      Hold Alt to click or drag")
         local function keycap(x,width,key,action)
-            box(x,430,width,19,tile)
-            local write=text(x+6,431,width-6,12,white)
+            box(x,footer+51,width,19,tile)
+            local write=text(x+6,footer+52,width-6,12,white)
             write(key)
-            text(x+width+6,430,54,13,dim)(action)
+            text(x+width+6,footer+51,54,13,dim)(action)
             return write
         end
         keycap(18,70,"Up/Down","Select")
         keycap(149,48,"Right","Apply")
         local menuKey=keycap(247,59,controls.label(),"Close")
         mouse=pointer.bind(pc,container,panel,panelSlot,new,place,s,w/s,h/s)
-        local previous,over,shown,folded=nil,nil,{},nil
+        local previous,over,shown,folded,page=nil,nil,{},nil,nil
         local function set(i,value)
             if shown[i]==value then return end
             shown[i]=value
@@ -313,10 +318,14 @@ return function(api)
             local hot=pointer.hover()
             local hoverRow=hot
             if hot==#names+2 then hoverRow=1
-            elseif hot and hot>=api.slower then hoverRow=5 end
-            if folded~=controls.folded then
-                folded=controls.folded
-                local shift=folded and 80 or 0
+            elseif hot and hot>=api.slower and hot<=api.faster then hoverRow=5
+            elseif hot and hot>=api.lower then hoverRow=hot>api.raise and 10 or 9 end
+            if folded~=controls.folded or page~=api.tab() then
+                folded,page=controls.folded,api.tab()
+                for i,p in ipairs(pages) do
+                    p:SetVisibility(i==page and UE.ESlateVisibility.HitTestInvisible or UE.ESlateVisibility.Collapsed)
+                end
+                local shift=(7-(page==2 and folded and 1 or #api.pages[page]))*40
                 branch:SetVisibility(folded and UE.ESlateVisibility.Collapsed or UE.ESlateVisibility.HitTestInvisible)
                 lower:SetPosition(UE.FVector2D(0,-shift*s))
                 background:SetSize(UE.FVector2D(374*s,(api.panelHeight-shift)*s))
@@ -324,14 +333,19 @@ return function(api)
                 previous=nil
             end
             if previous~=index or over~=hot then
+                for i,t in ipairs(tabs) do
+                    t:SetColorAndOpacity(i==page and active or hot==api.faster+i and hover or tile)
+                    rules[i]:SetColorAndOpacity(i==page and mint or line)
+                end
                 for i,v in ipairs(rows) do
                     v:SetColorAndOpacity(i==index and active or i==hoverRow and hover or tile)
                     titles[i]((i==index and ">  " or "    ")..names[i])
                 end
                 closeBox:SetColorAndOpacity(hot==#names+1 and active or tile)
-                slowerBox:SetColorAndOpacity(hot==api.slower and hover or navy)
-                fasterBox:SetColorAndOpacity(hot==api.faster and hover or navy)
-                count((folded and index>=4 and index-2 or index).." / "..(folded and 4 or #names))
+                for id,arrow in pairs(arrows) do
+                    arrow:SetColorAndOpacity(hot==id and hover or navy)
+                end
+                count(api.lineOf[index].." / "..(page==2 and folded and 1 or #api.pages[page]))
                 previous,over=index,hot
             end
             mode(state)
@@ -341,7 +355,12 @@ return function(api)
             set(3,preview)
             set(4,shoulder)
             set(5,controls.sensitivity())
-            set(6,controls.listening and "Press key" or controls.label())
+            local listen=controls.listening
+            set(6,listen and not listen.shoulder and "Press key" or controls.label())
+            set(7,listen and listen.shoulder and "Press key" or controls.shoulderLabel())
+            set(8,controls.extended and "On" or "Off")
+            set(9,controls.lift==0 and "0" or ("%+d"):format(controls.lift))
+            set(10,("%+d"):format(controls.width))
             menuKey(controls.label())
             note(status)
         end
@@ -377,13 +396,23 @@ return function(api)
         retry=now+math.min(4,failures*.6)
         if failures>=3 then wanted=false end
     end
+    local navigation={"Up","Down","Left","Right","PageUp","PageDown"}
+    local function navigate(pc)
+        local action
+        for _,k in ipairs(navigation) do
+            if k~=controls.key and k~=controls.shoulder and edge(pc,k) and not action then
+                action=k
+            end
+        end
+        return action
+    end
     local function poll(pc,now,cursor)
         if not pc then hide("inactive");return end
         if controller and controller~=pc then hide("controller") end
         controls.load()
         if cursor then
             -- Continue only an existing panel. The UI gets the wheel and
-            -- keyboard. Re-arm key edges on return to prevent a phantom action.
+            -- keyboard. Re-arm key edges on return to prevent a phantom mark.
             if next(held) then held={} end
             controls.resetHeld(false,now)
             if controls.listening then controls.listening.ready=nil end
@@ -403,6 +432,7 @@ return function(api)
         end
         local home=edge(pc,"Home")
         local pressed=controls.key=="Home" and home or (controls.key~="Home" and edge(pc,controls.key))
+        local shoulder=controls.shoulder and edge(pc,controls.shoulder)
         if controls.resetHeld(held.Home,now) then
             held={}
             wanted,retry,failures,reason=true,0,0,"requested"
@@ -410,6 +440,8 @@ return function(api)
             wanted=not wanted
             if not wanted then hide("Home");return "close" end
             retry,failures,reason=0,0,"requested"
+        elseif shoulder then
+            return "shoulder"
         end
         if not wanted then return end
         if paint then
@@ -437,7 +469,7 @@ return function(api)
                 if ok and attached then
                     routeHint=not viewport
                     if reason~="requested" then resumes=resumes+1 end
-                    for _,k in ipairs({"Up","Down","Left","Right"}) do edge(pc,k) end
+                    navigate(pc)
                     return "open"
                 end
                 attempts[#attempts+1]=step
@@ -446,11 +478,7 @@ return function(api)
             last="unavailable "..table.concat(attempts,"/")
             failed(now)
         elseif paint then
-            local action
-            for _,k in ipairs({"Up","Down","Left","Right"}) do
-                if edge(pc,k) and not action then action=k end
-            end
-            return action
+            return navigate(pc)
         end
     end
     local function draw(now,...)
@@ -475,7 +503,7 @@ local function makeTools()
 return function(api,ui)
     local call,field,cls=api.call,api.field,api.cls
     local profiles={foot={},mount={}}
-    local context,index,nextPaint=nil,1,0
+    local context,index,nextPaint=nil,4,0
     local refresh,menuFault=false,false
     local ranges={foot={},mount={},boost={}}
     local riding={idle={},moving={}}
@@ -579,13 +607,20 @@ return function(api,ui)
             call(o.arm,"IsActive")==true then return o.arm end
     end
     local function reset(mode,pc,pawn,skip)
-        -- Only pass a one-frame flag across a direct local character
-        -- switch. A pause, cursor or incomplete cleanup cancels it.
+        -- Only carry value settings across a direct local swap. Never
+        -- transfer a camera handle, component, pivot or visibility ledger.
         local switched=mode=="foot" and not skip and context and context.mode=="foot"
             and context.pc==pc and context.pawn~=pawn and context.world==_SP.GetWorld()
             and (api.near.active() and "eye" or "third")
+        local saddle=not skip and context and context.pc==pc and context.world==_SP.GetWorld()
+            and ((mode=="mount" and context.mode=="foot") or (mode=="foot" and context.mode=="mount"))
+            and api.mode.canTransfer(context)
+        local eye=switched=="eye" and api.mode.partyIntent()
         api.mode.exit("view changed")
         context=nil
+        if switched then api.memory.switch() end
+        if eye and api.near.available() and not api.mode.busy() then return eye end
+        if saddle and not api.mode.busy() and api.near.available() then return saddle end
         if switched and api.mode.needsShoulder() and api.near.available() then return switched end
     end
     local function close()
@@ -594,6 +629,7 @@ return function(api,ui)
         ui.close()
     end
     local function pause(why)
+        if context and context.mode=="foot" then api.memory.pause() end
         reset()
         ui.hide(why)
     end
@@ -601,14 +637,17 @@ return function(api,ui)
     -- Resolve only the registry on the first new gameplay tick. Leave the
     -- component survey on its normal schedule. Never reuse a pawn, camera
     -- handle, zoom correction or socket height across this boundary.
-    local function prepareShoulder(o,now,cursor)
-        if cursor or o.mode~="foot" or not api.mode.needsShoulder() then return end
+    local function prepareShoulder(o,now,cursor,eye)
+        if cursor or o.mode~="foot" or (not eye and not api.mode.needsShoulder()) then return end
         if not valid(o.pawn) or call(o.pawn,"GetWorld")~=o.world then return end
         if api.className(o.pawn)~="SPCharacter" then
             local character=cls("ASPCharacter")
             if not character or call(o.pawn,"IsA",character)~=true then return end
         end
-        o.sideStart=now
+        if eye and (api.near.hasRig(o.pawn) or field(o.pawn,"GetMesh")) then
+            eye.start=now
+            o.party=eye
+        elseif api.mode.needsShoulder() then o.sideStart=now end
     end
     local function view(mode,pc,pawn,cam,manager,target,v,now,cursor,characterSwitch)
         local slot=profiles[mode]
@@ -616,13 +655,29 @@ return function(api,ui)
         local o=context
         if not o or o.pc~=pc or o.pawn~=pawn or o.cam~=cam or o.manager~=manager
             or o.target~=target or o.mode~=mode then
-            reset()
+            -- The pause already retired a missing context. Resetting it
+            -- twice would discard a wheel input on the first frame back.
+            if o then reset() end
             o={mode=mode,pc=pc,pawn=pawn,world=_SP.GetWorld(),manager=manager,cam=cam,target=target}
             context=o
             refresh=true
             slot.manager,slot.branch,slot.live="settling",nil,nil
-            prepareShoulder(o,now,cursor)
-            if o.sideStart and characterSwitch then api.mode.beginSwitch(o,now,characterSwitch) end
+            local eye=type(characterSwitch)=="table" and characterSwitch
+            if eye and eye.ride then o.saddle,o.rideArm={start=now},eye.arm
+            else prepareShoulder(o,now,cursor,eye) end
+            if o.sideStart and characterSwitch then api.mode.beginSwitch(o,now,eye and "eye" or characterSwitch) end
+        end
+        -- On return, resolve the same verified registry route before the
+        -- slow component survey. Do not retain the previous camera object.
+        if o.party and (cursor or now-o.party.start>.45) then o.party=nil end
+        if (o.party or o.saddle) and not o.sys and (not o.nextAttempt or now>=o.nextAttempt) then
+            o.nextAttempt=now+.04
+            local ok,sys=pcall(registry,o.world)
+            if ok and sys then o.sys,o.route=sys,"registry" end
+        elseif not o.sys and mode=="foot" and not cursor and api.memory.wake() and not o.early then
+            o.early=true
+            local ok,sys=pcall(registry,o.world)
+            if ok and sys then o.sys,o.route=sys,"registry" end
         end
         if o.sideStart then
             if cursor or now-o.sideStart>.35 or not api.mode.needsShoulder() then
@@ -633,9 +688,12 @@ return function(api,ui)
                 if ok and sys then o.sys,o.route=sys,"registry" end
             end
         end
-        o.back,o.side,o.fov,o.pitch=v.back,v.lateral,v.fov,v.pitch
+        o.back,o.side,o.fov,o.pitch,o.viewRoute=v.back,v.lateral,v.fov,v.pitch,v.route
         local body=snapshot(source(o))
-        api.mode.sample(o,body,v,now,cursor)
+        if not o.party or body then api.mode.sample(o,body,v,now,cursor) end
+        -- Numeric snapshots only. Never hold an engine struct for the next update.
+        o.rideView,o.sampleTime=v,now
+        o.collision=v.collision
         o.length,o.offset=body and body.length,body and body.y
         local line=("back=%s side=%s fov=%s pitch=%s live=%s"):format(
             val(o.back),val(o.side),val(o.fov),val(v.pitch),describe(source(o)))
@@ -674,7 +732,10 @@ return function(api,ui)
             else o.phase=nil end
         else o.phase=nil
         end
-        if o.sideStart and o.switch then return 0 end
+        if o.saddle then return .025 end
+        if o.rideBlend and not o.frameFailed and v.collision~="true" then return .004 end
+        if o.party or (o.sideStart and o.switch) then return 0 end
+        if not cursor and api.memory.waiting(now) then return .015 end
         if o.height and now-o.height.start<1.25 then return .025 end
         if o.checkWide or o.sideStart then return .025 end
     end
@@ -694,21 +755,47 @@ return function(api,ui)
     end
     -- Drawing and pointer hit tests share the same logical Slate rectangles.
     local controls=api.controls
-    api.rows={"First person","Scroll out to exit","Show body","Shoulder view","Scroll sensitivity","Menu key"}
-    api.panelHeight=454
-    api.rowY={100,140,180,224,292,332}
+    api.rows={"First person","Scroll out to exit","Show body","Shoulder view","Scroll sensitivity","Menu key",
+              "Shoulder key","Extended zoom","Camera height","Shoulder offset"}
+    -- IDs stay stable for diagnostics. Tab order drives both drawing and
+    -- navigation, including the wrap from the last row to the next page.
+    api.tabs={"Camera","First person"}
+    api.pages={{4,5,6,7,8,9,10},{1,2,3}}
+    api.panelHeight=488
+    api.rowY,api.pageOf,api.lineOf={},{},{}
+    local order,position,last={},{},{}
+    for tab,page in ipairs(api.pages) do
+        last[tab]=page[1]
+        for line,row in ipairs(page) do
+            order[#order+1]=row
+            position[row],api.pageOf[row],api.lineOf[row]=#order,tab,line
+            api.rowY[row]=124+(line-1)*40
+        end
+    end
+    api.tab=function() return api.pageOf[index] end
+    local function folded(row)
+        return controls.folded and api.pageOf[row]==2 and row~=1
+    end
     -- The label, the two arrows and the value have disjoint buttons. The
     -- label and value still cycle forward, just like pressing Right.
     local slower,value,faster=#api.rows+3,#api.rows+4,#api.rows+5
     api.slower,api.faster=slower,faster
-    api.hidden=function(i) return controls.folded and (i==2 or i==3) end
+    local tabsEnd=faster+#api.tabs
+    api.lower,api.raise=tabsEnd+1,tabsEnd+3
+    api.lastButton=api.raise+3
+    api.hidden=function(i)
+        if i>api.raise then i=10 elseif i>=api.lower then i=9 elseif i==#api.rows+2 then i=1 elseif i>=slower and i<=faster then i=5 end
+        return api.pageOf[i]~=nil and (api.pageOf[i]~=api.tab() or folded(i))
+    end
     api.hitbox=function(i)
         if i==0 then return 0,0,320,58 end
         if i==#api.rows+1 then return 322,10,40,40 end
-        if i==#api.rows+2 then return 16,100,34,36 end
-        if i==1 then return 50,100,308,36 end
-        local y=api.rowY[i>=slower and 5 or i]-(controls.folded and i>=4 and 80 or 0)
-        if i==5 then return 16,y,206,36 end
+        if i==#api.rows+2 then return 16,api.rowY[1],34,36 end
+        if i==1 then return 50,api.rowY[1],308,36 end
+        if i>faster and i<=tabsEnd then return 16+(i-faster-1)*173,80,169,34 end
+        local y=api.rowY[i>api.raise and 10 or i>=api.lower and 9 or i>=slower and 5 or i]
+        if i>=api.lower then i=slower+(i-api.lower)%3 end
+        if i==5 or i==9 or i==10 then return 16,y,206,36 end
         if i==slower then return 222,y,36,36 end
         if i==value then return 258,y,64,36 end
         if i==faster then return 322,y,36,36 end
@@ -720,9 +807,29 @@ return function(api,ui)
     local function label(b) return b and "On" or "Off" end
     local function update(pc,now,cursor)
         local action=ui.poll(pc,now,cursor)
+        if action=="shoulder" then
+            local o=context
+            if o and (o.mode=="foot" or o.mode=="mount") and not cursor and not api.near.active()
+                and o.pc==pc and not api.near.guard(o,{route=o.viewRoute},false) then
+                api.mode.shortcut()
+            end
+        end
         if not ui.open() then return end
         local o=context
-        if action==slower or action==value or action==faster then
+        if type(action)=="number" and api.hidden(action) then return end
+        local tab
+        if action=="PageUp" or action=="PageDown" then
+            tab=(api.tab()-1+(action=="PageUp" and -1 or 1))%#api.tabs+1
+        elseif type(action)=="number" and action>faster and action<=tabsEnd then
+            tab=action-faster
+        end
+        if tab then
+            index=last[tab]
+        elseif type(action)=="number" and action>=api.lower and action<=api.lastButton then
+            local part=(action-api.lower)%3
+            index=action>api.raise and 10 or 9
+            action=part==0 and "Left" or part==2 and "Right" or "Reset"
+        elseif action==slower or action==value or action==faster then
             index,action=5,action==slower and "Left" or "Right"
         elseif type(action)=="number" and action>=1 and action<=#api.rows and not api.hidden(action) then
             index=action
@@ -733,17 +840,25 @@ return function(api,ui)
             index=1
         elseif action=="Up" or action=="Down" then
             repeat
-                index=((index-1+(action=="Up" and -1 or 1))%#api.rows)+1
-            until not api.hidden(index)
+                index=order[(position[index]-1+(action=="Up" and -1 or 1))%#order+1]
+            until not folded(index)
         elseif (action=="Right" or action=="Left") and index==5 then
             controls.change(action=="Right" and 1 or -1,now)
+        elseif (index==9 or index==10) and (action=="Left" or action=="Right" or action=="Reset") then
+            controls.framing(now,action=="Reset" and 0 or action=="Right" and 1 or -1,index==10)
+        elseif action=="Left" and index==7 then controls.unbind(now)
         elseif action=="Right" then
             if index==1 then api.mode.toggle(o,cursor)
             elseif index==2 then api.mode.flipScroll()
             elseif index==3 then api.body.toggle(api.near.active())
             elseif index==4 then api.mode.flipShoulder()
-            elseif index==6 then controls.listen(now) end
+            elseif index==6 or index==7 then controls.listen(now,index==7)
+            elseif index==8 then
+                controls.extend(now)
+                api.mode.rangeChanged(now)
+            end
         end
+        last[api.tab()]=index
         if not action and now<nextPaint then return end
         nextPaint=now+.15
         local title=o and (o.mode=="foot" and "On foot" or o.boost and "Boost" or "Mounted") or "Changing"
@@ -759,10 +874,20 @@ return function(api,ui)
         elseif index==2 and not api.mode.scroll() then note="Use First person to switch back"
         elseif index==4 then note=sideHint
         elseif index==5 then note=feel[controls.level+1]
-        elseif index==6 then note=controls.key=="Home" and "Choose a free key with Right" or "Hold Home to reset the key" end
+        elseif index==6 then note=controls.key=="Home" and "Choose a free key with Right" or "Hold Home to reset the key"
+        elseif index==7 then note="Right to bind, Left to clear"
+        elseif index==8 then note="Indoors, outdoors and on mounts"
+        elseif index==9 then note=api.mode.liftHint()
+        elseif index==10 then note=side=="On" and "Negative left, positive right" or "Turn on Shoulder view to preview" end
         if not o or not o.length then note="Waiting for camera readings" end
-        if status=="Off" and o and o.mode=="mount" then detail="Mounted zoom   /   200 to 800" end
-        if index==5 and o and o.mode=="mount" then note="On foot only. Riding uses game zoom" end
+        if status=="Off" and o and o.mode=="mount" then
+            detail=o.rideBlend and "Mounted zoom   /   Adjusting"
+                or o.rideArm and "Mounted zoom   /   Extended" or "Mounted zoom   /   200 to 800"
+            if index==5 or index==8 then
+                note=o.rideArm and "Scroll in to return to game zoom"
+                    or o.rideLimit and "Scroll past 800 to return to wide" or "Mount above 800 to keep wide zoom"
+            end
+        end
         note=controls.note(now,cursor) or note
         ui.draw(now,index,title,detail,note,status,label(api.mode.scroll()),preview,side)
     end
@@ -774,6 +899,7 @@ return function(api,ui)
     end
     local function report(out)
         out[#out+1]=ui.report()..(" row=%d fault=%s"):format(index,menuFault and "yes" or "no")
+        out[#out+1]="panel tab="..api.tabs[api.tab()].." line="..api.lineOf[index]
         out[#out+1]=api.near and api.near.report() or "first person=off"
         if api.near then out[#out+1]=api.near.motion() end
         out[#out+1]=ui.pointerReport()
@@ -783,8 +909,12 @@ return function(api,ui)
         out[#out+1]=api.mode.report()
         out[#out+1]=api.mode.area()
         out[#out+1]=api.mode.zoom()
+        out[#out+1]=api.memory.report()
+        out[#out+1]=api.mode.placement()
         out[#out+1]=api.mode.handoff()
         out[#out+1]=api.mode.sideReport()
+        out[#out+1]=api.mode.framingReport()
+        out[#out+1]=api.mode.handoffs()
         out[#out+1]=api.mode.sideReturns()
         out[#out+1]=api.mode.switchReport()
         out[#out+1]=api.mode.heightReport()
@@ -801,6 +931,7 @@ return function(api,ui)
         out[#out+1]=("foot settled idle=%s..%s moving=%s..%s"):format(
             val(walking.idle.lo),val(walking.idle.hi),val(walking.moving.lo),val(walking.moving.hi))
         out[#out+1]=api.body.report()
+        out[#out+1]=api.body.tracking()
         out[#out+1]=api.near.candidates()
         out[#out+1]=("ride settled idle=%s..%s moving=%s..%s"):format(
             val(riding.idle.lo),val(riding.idle.hi),val(riding.moving.lo),val(riding.moving.hi))
@@ -817,7 +948,30 @@ return function(api,ui)
             end
         end
     end
-    return {view=view,resolve=resolve,frame=frame,report=report,close=close,pause=pause,
+    -- Keep the original cap separate from the moving request. Repeated
+    -- ticks still reach the game without restarting the camera blend.
+    local function rideWheel(direction,now)
+        local o=context
+        if not o or o.mode~="mount" or not api.controls.extended or o.frameFailed then return end
+        local sign=direction=="in" and -1 or 1
+        if o.rideBlend and o.rideBlend.direction==sign then return end
+        if sign<0 then
+            if not o.rideArm and not o.rideBlend then return end
+            o.rideLimit=o.rideLimit or o.rideArm
+        else
+            if not o.rideLimit or o.saddle or not o.length or now-o.sampleTime>=.35
+                or o.collision=="true" or not valid(o.sys) or api.near.guard(o,o.rideView,false) then return end
+            -- The last cached sample can precede release by a frame. Check
+            -- the actual native stop on this tick, even on a quick reversal.
+            local length=field(origin(o.sys),"SpringArmLength")
+            if not o.rideBlend and (not finite(length) or math.abs(length-800)>=.1) then return end
+        end
+        local from=o.rideArm or 800
+        o.rideBlend={direction=sign,last=now,from=from,delta=(sign<0 and 800 or o.rideLimit)-from,slope=0}
+        return true
+    end
+    return {rideWheel=rideWheel,
+        view=view,resolve=resolve,frame=frame,report=report,close=close,pause=pause,
         reset=reset,needsRefresh=function()return refresh end}
 end
 
@@ -855,7 +1009,7 @@ return function(api,tools)
     local function save(force)
         if not force and elapsed<nextSave then return end
         nextSave=elapsed+2
-        local lines={"Camera+ v6.17.0 Aurora", "Censor Remover 0.3.3 integrated",
+        local lines={"Camera+ v6.18.0 Aurora", "Censor Remover 0.3.3 integrated",
                      "state="..current, "wheel counts are observations; targets are simulated"}
         lines[#lines+1]=("wheel exit=signals %d last %s"):format(exitCount,exitSource)
         for _,id in ipairs({"foot","mount","unknown"}) do
@@ -1189,6 +1343,9 @@ return function(api,tools)
         end
         if dt>0.35 or cursor~=wasCursor then
             api.zoom.reset()
+            if cursor and not wasCursor and current=="foot" and not api.mode.busy() then
+                api.memory.pause()
+            end
             -- A throttled background frame still needs a fresh eye check.
             -- Do not briefly expose the head before revalidating this view.
             clearSample()
@@ -1209,6 +1366,7 @@ return function(api,tools)
             return
         end
         local direction,count,regular=wheel(pc,s,current,pawn,cam)
+        if current=="mount" and direction and count>0 and tools.rideWheel(direction,elapsed) then nextView=0 end
         if api.mode.wheel(direction,elapsed,s.source,count,regular) then
             exitSource,exitCount=s.source,exitCount+1
         end
@@ -1243,6 +1401,7 @@ return function(api,tools)
             tools.resolve(current,elapsed)
         end
         tools.frame(pc,elapsed)
+        -- Inspect on extra ticks without driving the controller more often.
         save(false)
     end
     return function(...)
@@ -1270,7 +1429,7 @@ local api={
     write=write, bodyPart=bodyPart
 }
 local function makeControls()
--- Two local preferences. Never persist an active camera, pawn or mesh.
+-- CP1 stays readable and writable when the optional controls are unused.
 return function(api)
     local file,tag="DragoHorse_CameraPlusControls.txt","DragoHorse_CameraPlusControls"
     local choices={"Game","Fine","Normal","Fast"}
@@ -1284,29 +1443,73 @@ return function(api)
     for i=0,9 do short["NumPad"..i]="Num "..i end
     local allowed={}
     for _,v in ipairs(supported) do allowed[v]=true end
-    local opt={key="Home",level=0,folded=false}
+    local opt={lift=0,width=32,key="Home",level=0,folded=false,extended=false}
     local loaded,storage,notice,untilTime,resetAt=false,"default",nil,0,nil
+    -- Separate from CP1/CP2 so a rollback retains the user's bindings.
+    local heightFile="DragoHorse_CameraPlusHeight.txt"
+    local function readLift()
+        local dir=api.field(api.field(api.field(_SP,"PathUtil"),"DirectoryType"),"Saved")
+        if not dir then return end
+        local text=api.call(_SP.LoadManager,"LoadFileToString",heightFile,"DragoHorse_CameraPlusHeight",dir)
+        if type(text)~="string" or #text>24 then return end
+        local height,width=text:match("^%s*CH1 (%-?%d+) (%-?%d+)%s*$")
+        local h
+        for i=-40,60,5 do if height==("%d"):format(i) then h=i end end
+        for i=-64,64,8 do if i~=0 and width==("%d"):format(i) then return h,i end end
+    end
     local function read()
         local dir=api.field(api.field(api.field(_SP,"PathUtil"),"DirectoryType"),"Saved")
         if not dir then return end
         local text=api.call(_SP.LoadManager,"LoadFileToString",file,tag,dir)
-        if type(text)=="string" and #text<=64 then return text:match("^%s*(CP1 %w+ [0-3])%s*$") end
+        if type(text)=="string" and #text<=64 then
+            return text:match("^%s*(CP1 %w+ [0-3])%s*$") or text:match("^%s*(CP2 %w+ [0-3] %w+ [01])%s*$")
+        end
     end
-    function opt.load()
+    local function loadMain()
         if loaded then return end
         loaded=true
         local data=read()
         if not data then return end
         local key,level=data:match("^CP1 (%w+) ([0-3])$")
+        if not key then
+            local shoulder,extended
+            key,level,shoulder,extended=data:match("^CP2 (%w+) ([0-3]) (%w+) ([01])$")
+            if not allowed[key] then return end
+            if shoulder~="None" and allowed[shoulder] and shoulder~="Home" and shoulder~=key then
+                opt.shoulder=shoulder
+            end
+            opt.extended=extended=="1"
+        end
         -- The navigation Lua environment may omit tonumber.
         local levels={["0"]=0,["1"]=1,["2"]=2,["3"]=3}
         if allowed[key] and levels[level] then opt.key,opt.level,storage=key,levels[level],"loaded" end
     end
+    function opt.load()
+        if loaded then return end
+        loadMain()
+        local h,w=readLift()
+        if h and w then opt.lift,opt.width=h,w end
+    end
     local function message(now,s)
         notice,untilTime=s,now+2.2
     end
+    function opt.framing(now,step,side)
+        local h,w=opt.lift,opt.width
+        if side then
+            w=step==0 and 32 or math.max(-64,math.min(64,w+8*step))
+            if w==0 then w=8*step end
+        else h=step==0 and 0 or math.max(-40,math.min(60,h+5*step)) end
+        if h==opt.lift and w==opt.width then return end
+        opt.lift,opt.width=h,w
+        local ok,done=pcall(api.write,heightFile,("CH1 %d %d"):format(h,w))
+        local stored,width=readLift()
+        if not ok or not done or stored~=h or width~=w then message(now,"Framing for this session only") end
+    end
     local function save(now)
         local data=("CP1 %s %d"):format(opt.key,opt.level)
+        if opt.shoulder or opt.extended then
+            data=("CP2 %s %d %s %d"):format(opt.key,opt.level,opt.shoulder or "None",opt.extended and 1 or 0)
+        end
         local ok,done=pcall(api.write,file,data)
         if ok and done and read()==data then
             storage="saved"
@@ -1322,17 +1525,39 @@ return function(api)
         save(now)
     end
     function opt.label() return short[opt.key] or opt.key end
+    function opt.shoulderLabel() return short[opt.shoulder] or opt.shoulder or "Unbound" end
+    function opt.unbind(now)
+        if not opt.shoulder then return end
+        opt.shoulder=nil
+        message(now,"Shoulder key cleared")
+        save(now)
+    end
+    function opt.extend(now)
+        opt.extended=not opt.extended
+        notice=nil
+        save(now)
+    end
     function opt.cancel()
         opt.listening,resetAt=nil,nil
     end
-    function opt.listen(now)
+    function opt.listen(now,shoulder)
         notice=nil
-        opt.listening={deadline=now+12}
+        opt.listening={deadline=now+12,shoulder=shoulder}
     end
     local function choose(name,now)
+        local side=opt.listening and opt.listening.shoulder
         opt.cancel()
-        opt.key=name
-        message(now,"Menu key set to "..opt.label())
+        if (side and (name=="Home" or name==opt.key)) or (not side and name==opt.shoulder) then
+            message(now,"Key in use. Choose another")
+            return
+        end
+        if side then
+            opt.shoulder=name
+            message(now,"Shoulder key set to "..opt.shoulderLabel())
+        else
+            opt.key=name
+            message(now,"Menu key set to "..opt.label())
+        end
         save(now)
     end
     -- Only read candidate keys while the user is actively rebinding in
@@ -1342,7 +1567,7 @@ return function(api)
         if not l then return end
         if now>=l.deadline or edge(pc,"Escape") then
             opt.cancel()
-            message(now,"Menu key unchanged")
+            message(now,l.shoulder and "Shoulder key unchanged" or "Menu key unchanged")
             return "cancelled"
         end
         if l.next and now<l.next then return "waiting" end
@@ -1369,14 +1594,16 @@ return function(api)
         if now<untilTime then return notice end
     end
     function opt.report()
-        return ("controls=key %s sensitivity %s group %s save %s binding %s"):format(
-            opt.key,opt.sensitivity(),opt.folded and "closed" or "open",storage,opt.listening and "yes" or "no")
+        return ("controls=key %s sensitivity %s group %s save %s binding %s shoulderKey %s extended %s"):format(
+            opt.key,opt.sensitivity(),opt.folded and "closed" or "open",storage,opt.listening and "yes" or "no",
+            opt.shoulder or "none",opt.extended and "On" or "Off")
     end
     return opt
 end
 
 end
 api.controls=makeControls()(api)
+explorationControls=api.controls
 local function makePointer()
 -- Home uses the game's own exploration cursor. Native buttons receive the
 -- press, so no global mouse hook, focus change or synthetic input is needed.
@@ -1390,7 +1617,7 @@ return function(api)
     end
     local function bind(pc,root,panel,slot,new,place,scale,w,h)
         local closeId,foldId=#api.rows+1,#api.rows+2
-        local slots,folded={},nil
+        local slots,folded,page={},nil,nil
         local visibility=UE.ESlateVisibility
         local through=visibility.HitTestInvisible
         local pass=field(visibility,"SelfHitTestInvisible")
@@ -1423,7 +1650,7 @@ return function(api)
         local function create()
             assert(pass and shown and field(UE,"UButton"))
             local buttons={}
-            for i=0,api.faster do
+            for i=0,api.lastButton do
                 local button=new(UE.UButton)
                 assert(field(button,"IsPressed") and field(button,"IsHovered"))
                 if field(button,"SetIsFocusable") then button:SetIsFocusable(false)
@@ -1443,7 +1670,7 @@ return function(api)
             panel:SetVisibility(through)
             enabled,pressed,drag=false,nil,nil
             if controls then
-                for i=0,api.faster do controls[i]:SetVisibility(visibility.Collapsed) end
+                for i=0,api.lastButton do controls[i]:SetVisibility(visibility.Collapsed) end
             end
         end
         local function poll(cursor)
@@ -1451,10 +1678,10 @@ return function(api)
                 if enabled then stop();mode="idle" end
                 return
             end
-            if not enabled or folded~=api.controls.folded then
+            if not enabled or folded~=api.controls.folded or page~=api.tab() then
                 if not controls then create() end
-                folded=api.controls.folded
-                for i=0,api.faster do
+                folded,page=api.controls.folded,api.tab()
+                for i=0,api.lastButton do
                     local left,top=api.hitbox(i)
                     slots[i]:SetPosition(UE.FVector2D(left*scale,top*scale))
                     controls[i]:SetVisibility(api.hidden(i) and visibility.Collapsed or shown)
@@ -1464,7 +1691,7 @@ return function(api)
                 enabled,mode=true,"ready"
             end
             if pressed==nil then
-                for i=0,api.faster do
+                for i=0,api.lastButton do
                     if not api.hidden(i) and controls[i]:IsPressed() then
                         pressed=i
                         if i==0 then
@@ -1478,7 +1705,7 @@ return function(api)
             elseif not controls[pressed]:IsPressed() then
                 local row=pressed
                 pressed,drag=nil,nil
-                if row>0 and controls[row]:IsHovered()==true then
+                if row>0 and not api.hidden(row) and controls[row]:IsHovered()==true then
                     clicks=clicks+1
                     return row==closeId and "close" or row==foldId and "fold" or row
                 end
@@ -1498,7 +1725,7 @@ return function(api)
         -- Query hover only when Home repaints. It never changes selection.
         hover=function()
             if enabled and not failed and not drag then
-                for i=1,api.faster do
+                for i=1,api.lastButton do
                     if not api.hidden(i) and call(controls[i],"IsHovered")==true then return i end
                 end
             end
@@ -1526,9 +1753,12 @@ local function makeBody()
 return function(api)
     local call,field=api.call,api.field
     local wanted,showing=false,false
-    local held,problem
+    local held,problem,face,safe,reason,deadline
+    local guards,resumes,lastGuard=0,0,"none"
     local starts,restores,refusals=0,0,0
     local skipped,skippedTotal=0,0
+    local poses,movingPoses=0,0
+    local headPath="none"
     local last="idle"
     local function valid(obj) return call(obj,"IsValid")==true end
     local function owned(mesh,pawn)
@@ -1595,14 +1825,76 @@ return function(api)
                 if type(p)~="number" or p<=0 or p>=idx or p%1~=0
                     or call(mesh,"IsBoneHiddenByName",name)~=false
                     or call(mesh,"IsBoneHiddenByName",parent)~=false then return nil,"head or neck unavailable" end
-                return {mesh=mesh,name=name,idx=idx,n=n,op=op}
+                return {mesh=mesh,name=name,neck=parent,idx=idx,neckIdx=p,n=n,op=op}
             end
         end
         return nil,"head not found"
     end
+    -- Sample only the current pawn's primary mesh before hiding anything.
+    -- Keep just the vertical distance for this view, never the pose, rotation
+    -- or a bone reference. Reject displaced or implausible readings.
+    local function eyeHeight(pawn)
+        local mesh=field(pawn,"Mesh") or call(pawn,"GetMesh")
+        if owned(mesh,pawn) and field(mesh,"GetSocketLocation") and field(mesh,"bHiddenInGame")==false then
+            local rig=skeleton(mesh)
+            local base=rig and call(pawn,"K2_GetActorLocation")
+            local function height(name)
+                local pos=call(mesh,"GetSocketLocation",name)
+                local function delta(axis)
+                    local a,b=field(pos,axis),field(base,axis)
+                    if type(a)=="number" and type(b)=="number" then return a-b end
+                end
+                local x,y,z=delta("X"),delta("Y"),delta("Z")
+                if x and y and z and x*x+y*y<=24*24 and z>=34 and z<=84 then return z end
+            end
+            if base then
+                local head=height(rig.name)
+                if head then
+                    for _,pair in ipairs({{"eye_l","eye_r"},{"Eye_L","Eye_R"},{"LeftEye","RightEye"}}) do
+                        local a,b=call(mesh,"GetBoneIndex",pair[1]),call(mesh,"GetBoneIndex",pair[2])
+                        if type(a)=="number" and type(b)=="number" and a~=b and a>rig.idx and b>rig.idx
+                            and a<rig.n and b<rig.n and a%1==0 and b%1==0 then
+                            local l,r=height(pair[1]),height(pair[2])
+                            if l and r and math.abs(l-r)<4 and (l+r)/2>=40
+                                and math.abs((l+r)/2-head)<=14 then
+                                return math.floor((l+r)*2+.5)/4,"eyes"
+                            end
+                        end
+                    end
+                    -- Keep the well-framed short rig. Taller rigs need
+                    -- a little more clearance above the head joint.
+                    local lift=math.min(3,math.max(0,(head-54)*.35))
+                    if head<=78 then return math.min(84,math.floor((head+6+lift)*4+.5)/4),"head estimate" end
+                end
+            end
+        end
+        local z=field(pawn,"BaseEyeHeight")
+        if type(z)=="number" and z>=40 and z<=84 then return z,"pawn" end
+        return 60,"default"
+    end
     local function sameRig(r)
         return owned(r.mesh,r.pawn) and call(r.mesh,"GetNumBones")==r.n
             and call(r.mesh,"GetBoneIndex",r.name)==r.idx
+    end
+    -- A separately hidden skeletal head can keep casting its own shadow.
+    -- A hair, eye or face attachment alone is not evidence of a full head.
+    -- Never turn on a disabled caster or add a component to the local pawn.
+    local function separateHead(entry,pawn)
+        if not entry then return end
+        local found
+        for mesh in pairs(entry.excluded) do
+            if owned(mesh,pawn) and field(mesh,"bHiddenInGame")==true
+                and field(mesh,"CastShadow")==true and field(mesh,"bCastHiddenShadow")==true then
+                local name=key(api.meshLabel(mesh)):gsub("%d+$","")
+                if name=="head" or name=="headmesh" or name=="characterhead" or name=="mainhead" then
+                    local rig=skeleton(mesh)
+                    if not rig or found then return end
+                    rig.pawn=pawn
+                    found=rig
+                end
+            end
+        end
+        return found
     end
     local function restoreHead()
         showing=false
@@ -1618,6 +1910,11 @@ return function(api)
             last="rig changed"
             return false
         end
+        if r.separate then
+            restores=restores+1
+            held=nil
+            return true
+        end
         if call(r.mesh,"IsBoneHiddenByName",r.name)==true then
             call(r.mesh,"UnHideBoneByName",r.name)
         end
@@ -1630,6 +1927,7 @@ return function(api)
         return true
     end
     local function fallback(why)
+        face,safe,deadline,reason=false,false,nil,nil
         wanted,problem,last=false,true,why
         refusals=refusals+1
         if not held then return true end
@@ -1649,29 +1947,280 @@ return function(api)
         held=r
         -- Remember ownership before the call. A rejected or unreadable
         -- hide must never be followed by revealing the component.
-        call(m,"HideBoneByName",r.name,r.op)
-        if call(m,"IsBoneHiddenByName",r.name)~=true then return fallback("head hide rejected") end
-        r.hidden=true
+        r.separate=separateHead(entry,pawn)
+        -- Shrinking a head joint also shrinks its shadow. On a combined
+        -- casting mesh, let the lens clear the real head before restoring
+        -- geometry. Separate heads keep their original hidden-shadow path.
+        r.shadow=not r.separate and field(m,"CastShadow")==true and field(m,"bCastHiddenShadow")==true
+        if r.shadow then
+            -- The eye already hid this mesh with hidden shadows enabled.
+            -- Leave the entire caster intact while the lens moves forward.
+            -- Never expose the face to an unconfirmed lens.
+            r.waiting=true
+            headPath="waiting"
+            showing,starts,last=true,starts+1,"positioning"
+            skippedTotal=skippedTotal+skipped
+            return true
+        elseif r.separate then
+            headPath="separate"
+        else
+            call(m,"HideBoneByName",r.name,r.op)
+            if call(m,"IsBoneHiddenByName",r.name)~=true then return fallback("head hide rejected") end
+            r.hidden=true
+            headPath="bone"
+        end
         call(m,"SetHiddenInGame",false,false)
         if field(m,"bHiddenInGame")~=false then return fallback("body reveal rejected") end
         showing,starts,last=true,starts+1,"shown"
         skippedTotal=skippedTotal+skipped
         return true
     end
-    local function sample(changed,pawn,cursor,entry)
+    -- Read only relative distances on the verified rig. A hidden head joint
+    -- can be scaled to zero, so the neck drives the initial approach.
+    local function joint(r,name,base,deep)
+        local p=call(r.mesh,"GetSocketLocation",name)
+        local function diff(axis)
+            local x,y=field(p,axis),field(base,axis)
+            if type(x)=="number" and type(y)=="number" and math.abs(x-y)<140 then return x-y end
+        end
+        local x,y,z=diff("X"),diff("Y"),diff("Z")
+        local radius=deep and 140 or 100
+        if x and y and z and x*x+y*y<radius*radius and z>(deep and -100 or -40) and z<110 then return x,y,z end
+    end
+    local function observePose(r,speed,x,y,z)
+        if not r.rest and x*x+y*y<16*16 and z>20 and (speed or 0)<180 then r.rest=z end
+        local drop=r.rest and r.rest-z or 0
+        if x*x+y*y>20*20 or drop>14 then
+            if not r.excursion then
+                poses=poses+1
+                if speed and speed>3 then movingPoses=movingPoses+1 end
+            end
+            r.excursion=true
+        elseif x*x+y*y<15*15 and drop<9 then r.excursion=nil end
+    end
+    -- Keep normal breathing and footfalls out of the camera. Follow only
+    -- sustained height changes, without importing head pitch, roll or yaw.
+    local function heightBias(r,now,z)
+        local dz=z and r.rest and z-r.rest or 0
+        local target=math.min(4,math.floor(math.max(0,math.abs(dz)-5)*.4+.5))
+        if dz<0 then target=-target end
+        if target~=r.pendingZ then r.pendingZ,r.sinceZ=target,now end
+        if now-r.sinceZ>=.16 then r.lift=target end
+    end
+    -- Grow the lead before the peak of a stride. Hold the high point briefly
+    -- so alternating footfalls cannot pump the lens back and forth.
+    local function follow(r,v,now,speed,cursor)
+        safe=false
+        local base=call(r.pawn,"K2_GetActorLocation")
+        local x,y,z
+        if call(r.mesh,"GetBoneIndex",r.neck)==r.neckIdx then x,y,z=joint(r,r.neck,base) end
+        local yaw=field(call(r.pawn,"K2_GetActorRotation"),"Yaw")
+        -- The regular full-shadow camera follows the viewing direction.
+        local shadow=r.shadow and not face
+        if shadow then yaw=v.yaw end
+        r.facing=type(yaw)=="number" and math.abs(yaw)<=3600 and yaw or nil
+        local a=r.facing and math.rad(r.facing)
+        local c,s=a and math.cos(a),a and math.sin(a)
+        local neck=x and a and x*c+y*s or nil
+        r.speed,r.neckAhead,r.headAhead,r.clearance=speed,neck,nil,nil
+        if not cursor then
+            if x then observePose(r,speed,x,y,z) end
+            heightBias(r,now,z)
+        end
+        -- An acrobatic idle can dip below the standing pose range. Read
+        -- horizontal clearance separately. Never feed an inverted pose to
+        -- the standing eye-height calibration or accept it on initial entry.
+        local deep=shadow and (r.full or r.guarded)
+        if deep and not neck and a and call(r.mesh,"GetBoneIndex",r.neck)==r.neckIdx then
+            local nx,ny=joint(r,r.neck,base,true)
+            if nx then neck=nx*c+ny*s;r.neckAhead=neck end
+        end
+        if (r.full or r.waiting) and neck then
+            local hx,hy=joint(r,r.name,base,deep)
+            if hx then r.headAhead=hx*c+hy*s end
+        end
+        -- Existing pose tracking may continue on the same verified rig while
+        -- the cursor is up. Never start a new preview from the background.
+        local tracking=(face or shadow) and (r.full or r.guarded)
+        if not cursor or tracking then
+            local moving=(speed or 0)>220
+            -- When looking at the outfit, trim the spare space after the
+            -- head is visible. The measured clearance test below still wins.
+            local down=r.full and not moving and type(v.pitch)=="number"
+                and math.max(0,math.min(1,(-v.pitch-28)/50)) or 0
+            down=down*down*(3-2*down)
+            local desired=math.max(moving and 56 or 44-14*down,(neck or 0)+38-6*down,(r.headAhead or 0)+32-3*down,
+                (neck or 0)+(r.margin or 0)+30)
+            -- The recorded bow advanced 38 units at the neck and more at
+            -- the head. Anticipate only a continuing forward lean. A sudden
+            -- discontinuity or an unverified joint still goes through Guard.
+            if shadow then
+                desired=math.max(moving and 38 or 30,(neck or 0)+(r.full and 31 or 38),
+                    (r.headAhead or 0)+29,(neck or 0)+(r.margin or 0)+30)
+            end
+            if r.waiting and r.headAhead then desired=math.max(desired,r.headAhead+38) end
+            local dt=now-(r.neckTime or now)
+            local approach=neck and r.lastNeck and dt>0 and dt<=.18 and (neck-r.lastNeck)/dt or 0
+            local closing=r.headAhead and r.lastHead and dt>0 and dt<=.18 and (r.headAhead-r.lastHead)/dt or 0
+            r.lastHead=r.headAhead
+            r.neckTime,r.lastNeck=now,neck
+            local bow=r.full and not moving and neck and r.headAhead
+            -- Slot 4 swung from -25 to +7 between three cursor samples.
+            -- Anticipate a rapid return even before the neck passes zero.
+            if shadow and bow and closing>30 and approach>20 and r.headAhead>-16 then
+                desired=math.max(desired,r.headAhead+34+math.min(18,closing*.105))
+            end
+            if shadow and r.waiting and r.guarded and not r.headAhead then
+                desired=math.max(desired,r.reach or 44)
+            end
+            if bow and neck>3 and approach>20 then
+                desired=math.max(desired,neck+40+math.min(14,approach*.18))
+            end
+            desired=math.min(bow and 76 or 62,2*math.ceil(desired/2))
+            if not r.reach or desired>=r.reach or now>=r.holdUntil then
+                r.reach,r.holdUntil=desired,now+.35
+            end
+            local extra=math.min(12,math.max(moving and 6 or 0,math.floor((neck or 0)-9)))
+            if not r.extra or extra>=r.extra or now>=r.extraUntil then
+                r.extra,r.extraUntil=extra,now+.35
+            end
+        end
+        r.gate="off"
+        if not (face or shadow) then return end
+        deadline=deadline or now+1.6
+        local jointAhead=(r.full or r.waiting) and r.headAhead or neck
+        if not neck or ((r.full or r.waiting) and not r.headAhead) then r.gate="pose"
+        elseif v.collision=="true" then r.gate="wall"
+        elseif not v.back or not v.lateral or not v.yaw then r.gate="view"
+        else
+            local b=math.rad(v.yaw)
+            local ex=-v.back*math.cos(b)+v.lateral*math.sin(b)
+            local ey=-v.back*math.sin(b)-v.lateral*math.cos(b)
+            r.clearance=ex*c+ey*s-jointAhead
+            if not (ex*ex+ey*ey<=78*78) then r.gate="range"
+            elseif not (r.clearance>=(r.full and 24 or math.max(34,26+(r.margin or 0)))) then r.gate="close"
+            else r.gate="clear" end
+        end
+        -- Slot 4's roll can take both joints out of range for ~0.45 s.
+        -- Only bridge a retreat measured on this same visible, idle rig.
+        -- Never invent joint samples, extend the timer on a gap, or bypass
+        -- a measured approach, a wall, a turn or a missing camera.
+        local still=shadow and r.full and ((speed and speed<3) or (not speed and cursor))
+            and v.collision~="true" and v.back and v.lateral and a and type(v.pitch)=="number" and v.pitch<-28
+        if still and r.gate=="clear" and neck < -52 and r.headAhead < -52 and r.clearance>75 then
+            r.rearTime,r.rearYaw,r.rearPitch=now,v.yaw,v.pitch
+        elseif still and r.gate=="pose" and r.rearTime and now-r.rearTime<=.62
+            and math.abs((v.yaw-r.rearYaw+180)%360-180)<5 and math.abs(v.pitch-r.rearPitch)<5
+            and (not neck or neck < -40) and -v.back>=24 and math.abs(v.lateral)<6
+            and v.back*v.back+v.lateral*v.lateral<=78*78 then
+            r.gate,safe,deadline="rear",true,nil
+            return
+        else r.rearTime=nil end
+        if r.gate=="clear" then
+            r.clearSince=r.clearSince or now
+            safe=r.full or ((not cursor or r.guarded) and now-r.clearSince>=.10 and now>=(r.retry or 0))
+            if safe then
+                if r.guarded then resumes=resumes+1 end
+                r.guarded,r.margin,reason,deadline=nil,nil,nil,nil
+                return
+            end
+        else
+            r.clearSince=nil
+            if r.full then
+                guards,lastGuard=guards+1,r.gate
+                r.guarded,reason=true,"Head protected. Auto retry"
+                -- A discontinuous pose must not use a predicted outward
+                -- step to reveal a head whose position we can no longer read.
+                r.reach=math.min(62,r.reach or 44)
+                -- A bowed head can lead the neck considerably. Keep that
+                -- separation while hidden so the same pose cannot flicker.
+                r.margin=r.headAhead and r.headAhead-neck or nil
+                r.retry=now+.35
+            end
+        end
+        -- Give back the outfit after a prolonged gap. A previously verified
+        -- caster can still recover on a later clear neck measurement. Never
+        -- start tracking a rig that failed the original entry checks.
+        if (not r.guarded or r.waiting) and now>deadline then
+            if shadow and r.guarded then r.resumeBody=true
+            elseif shadow then r.shadow=false end
+            face,reason,deadline=false,"No clearance. Regular body view",nil
+        end
+    end
+    local function reveal(changed,r,on)
+        local m=r.mesh
+        -- During a brief unverified idle, keep the full caster (including
+        -- hair) in the shadow pass instead of scaling its head bone to zero.
+        local protect=not on and wanted and r.full and r.guarded and r.shadow and not face
+            and field(m,"CastShadow")==true and field(m,"bCastHiddenShadow")==true
+        if r.waiting and on then
+            if call(m,"IsBoneHiddenByName",r.name)~=false then return false end
+            call(m,"SetHiddenInGame",false,false)
+            if field(m,"bHiddenInGame")~=false then return false end
+        elseif protect then
+            call(m,"SetHiddenInGame",true,false)
+            if field(m,"bHiddenInGame")~=true then return false end
+        elseif not r.separate then
+            if on then call(m,"UnHideBoneByName",r.name)
+            else
+                call(m,"SetHiddenInGame",true,false)
+                if field(m,"bHiddenInGame")~=true then return false end
+                call(m,"HideBoneByName",r.name,r.op)
+            end
+            if call(m,"IsBoneHiddenByName",r.name)~=(not on) then return false end
+            if not on then
+                call(m,"SetHiddenInGame",false,false)
+                if field(m,"bHiddenInGame")~=false then return false end
+            end
+            r.hidden=not on
+        end
+        for mesh,who in pairs(changed) do
+            if mesh~=m and who==r.pawn and owned(mesh,who) then
+                call(mesh,"SetHiddenInGame",not on,false)
+                if field(mesh,"bHiddenInGame")~=(not on) then return false end
+            end
+        end
+        r.waiting=protect
+        r.full=on
+        headPath=on and "full" or protect and "casting" or r.separate and "separate" or "bone"
+        return true
+    end
+    local function sample(changed,pawn,cursor,entry,now,speed,v)
         if showing then
             local m=held.mesh
             if changed[m]~=pawn or held.pawn~=pawn or not sameRig(held) then
                 return fallback("owner or rig changed")
             end
+            if wanted then follow(held,v,now,speed,cursor) end
+            if held.waiting and wanted then
+                if field(m,"bHiddenInGame")~=true then return fallback("visibility changed") end
+                if not safe and (face or held.shadow) and not held.resumeBody then return true end
+                held.resumeBody=nil
+                -- If pose data is unavailable, retain the previous guarded
+                -- body-only fallback. Never guess the face is out of frame.
+                if not reveal(changed,held,safe) then return false end
+                last="shown"
+            end
+            if held.full and (not wanted or not (face or held.shadow) or not safe) then
+                if not reveal(changed,held,false) then return false end
+                if held.waiting then return true end
+            elseif wanted and (face or held.shadow) and safe and not held.full then
+                if not reveal(changed,held,true) then return false end
+            end
             if not wanted then
+                face,deadline=false,nil
                 -- Hide the component before returning the head at eye level.
                 call(m,"SetHiddenInGame",true,false)
                 if field(m,"bHiddenInGame")~=true then return false end
                 last="menu off"
                 return restoreHead()
             end
-            if field(m,"bHiddenInGame")~=false or call(m,"IsBoneHiddenByName",held.name)~=true then
+            local head=held.separate
+            if head and (not sameRig(head) or changed[head.mesh]~=pawn
+                or field(head.mesh,"bHiddenInGame")~=(not held.full) or field(head.mesh,"bCastHiddenShadow")~=true) then
+                return fallback("head component changed")
+            end
+            if field(m,"bHiddenInGame")~=false or call(m,"IsBoneHiddenByName",held.name)~=(head==nil and not held.full) then
                 return fallback("visibility changed")
             end
         elseif wanted and not cursor then
@@ -1680,6 +2229,7 @@ return function(api)
         return true
     end
     local function finish()
+        face,safe,deadline,reason=false,false,nil,nil
         wanted,problem=false,nil
         if showing then last="view ended" end
         return restoreHead()
@@ -1696,13 +2246,26 @@ return function(api)
         toggle=function(active)
             if active then wanted,problem=not wanted,nil end
         end,
-        status=status,sample=sample,finish=finish,
+        status=status,sample=sample,finish=finish,eyeHeight=eyeHeight,
+        forward=function()return showing and (face or held.shadow) end,
+        offsets=function()
+            if not showing then return 44,0,0 end
+            return held.reach or 44,held.extra or 0,held.lift or 0,held.facing
+        end,
+        tracking=function()
+            local path=not showing and "inactive" or face and "face" or held.separate and "separate"
+                or held.shadow and (held.full and "intact" or "waiting") or "bone"
+            return ("face tracking=%s guards=%d resumes=%d last=%s shadow path=%s"):format(
+                showing and held.gate or "off",guards,resumes,lastGuard,path)
+        end,
+        full=function()return held and held.full end,
         pendingRestore=function()return held~=nil end,
         shown=function()return showing end,
+        visible=function()return showing and not held.waiting end,
         report=function()
-            return ("show body=%s starts=%d restored=%d refusals=%d last=%s skipped=%d total=%d"):format(
+            return ("show body=%s starts=%d restored=%d refusals=%d last=%s skipped=%d total=%d poses=%d moving poses=%d body visible=%s head=%s"):format(
                 showing and "On" or held and "Check" or wanted and "Pending" or "Off",
-                starts,restores,refusals,last,skipped,skippedTotal)
+                starts,restores,refusals,last,skipped,skippedTotal,poses,movingPoses,showing and not held.waiting and "yes" or "no",headPath)
         end
     }
 end
@@ -1716,6 +2279,7 @@ local function makeNear()
 return function(api)
     local field,call=api.field,api.call
     local changed={}
+    local shadows,shadowStarts,shadowStops={},0,0
     local entry
     local owner,active,disabled=nil,false,false
     local starts,restores,count,peak,retries=0,0,0,0,0
@@ -1746,6 +2310,26 @@ return function(api)
         return ("eye candidates=main %d other body %d excluded %d"):format(main,separate,other)
     end
     local function valid(obj) return call(obj,"IsValid")==true end
+    -- A newly selected pawn may still be loading. Only an owned, visible
+    -- mesh may start another eye session. Never borrow the outgoing rig.
+    local function hasRig(pawn,visible)
+        local main=field(pawn,"Mesh") or call(pawn,"GetMesh")
+        if not visible and main and valid(main) and call(main,"GetOwner")==pawn then return true end
+        local kind=api.cls("UMeshComponent")
+        local list=kind and call(pawn,"K2_GetComponentsByClass",kind)
+        local n=list and api.size(list)
+        if type(n)~="number" or n<1 or n>32 or n%1~=0 then return false end
+        for i=1,n do
+            local m=api.item(list,i)
+            if m and valid(m) and call(m,"GetOwner")==pawn and (not main or main==m)
+                and field(m,"SetHiddenInGame") and field(m,"bOwnerNoSee")==false then
+                local shown=field(m,"bVisible")
+                if shown==nil then shown=call(m,"IsVisible") end
+                if not visible or (shown==true and field(m,"bHiddenInGame")==false) then return true end
+            end
+        end
+        return false
+    end
     local function restore()
         active,retained,motion=false,false,"outside"
         entry=nil
@@ -1754,10 +2338,17 @@ return function(api)
             -- A removed component or a new owner must never receive our
             -- restore. Do not propagate visibility to attached children.
             if not valid(mesh) or not valid(who) or call(mesh,"GetOwner")~=who then
-                changed[mesh]=nil
+                changed[mesh],shadows[mesh]=nil,nil
             else
+                if shadows[mesh] then
+                    if field(mesh,"bCastHiddenShadow")==true then call(mesh,"SetCastHiddenShadow",false) end
+                    if field(mesh,"bCastHiddenShadow")==false then
+                        shadows[mesh]=nil
+                        shadowStops=shadowStops+1
+                    end
+                end
                 if field(mesh,"bHiddenInGame")==true then call(mesh,"SetHiddenInGame",false,false) end
-                if field(mesh,"bHiddenInGame")==false then
+                if field(mesh,"bHiddenInGame")==false and not shadows[mesh] then
                     changed[mesh]=nil
                     restores=restores+1
                 end
@@ -1805,6 +2396,16 @@ return function(api)
             changed[mesh]=who
             call(mesh,"SetHiddenInGame",true,false)
             if field(mesh,"bHiddenInGame")~=true then return "hide rejected" end
+            -- Preserve shadows of separate hidden parts where the game
+            -- exposes a reversible setter. Never enable new shadow casters.
+            if field(mesh,"CastShadow")==true and field(mesh,"bCastHiddenShadow")==false
+                and field(mesh,"SetCastHiddenShadow") and call(mesh,"GetOwner")==pawn then
+                shadows[mesh]=true
+                call(mesh,"SetCastHiddenShadow",true)
+                local enabled=field(mesh,"bCastHiddenShadow")
+                if enabled==true then shadowStarts=shadowStarts+1
+                elseif enabled==false then shadows[mesh]=nil end
+            end
             count=count+1
         end
         local sampled,counts=pcall(classify,eligible)
@@ -1827,14 +2428,19 @@ return function(api)
         if not valid(o.manager) or field(o.manager,"PCOwner")~=o.pc
             or v.route~="proxy" or not valid(o.target) or o.route~="registry" then return "view guard" end
     end
-    local function atEye(v)
+    local function atEye(v,front,reach)
         -- The origin can still describe the underlying third-person shot.
         -- Check the final camera relative to the local pawn instead.
+        -- Only an already extended lens can use the extra bow clearance.
+        local radius=active and front and reach and reach>62 and 78 or 64
+        local extended=active and front and reach and reach>50 and v.back and v.lateral
+            and v.back*v.back+v.lateral*v.lateral<=radius*radius
         return v.collision~="true" and v.fov and math.abs(v.fov-90)<=6
-            and v.back and math.abs(v.back)<=(active and 55 or 32)
-            and v.lateral and math.abs(v.lateral)<=20 and v.rise and math.abs(v.rise-60)<=32
+            and (extended or (v.back and math.abs(v.back)<=(active and 55 or 32)
+            and v.lateral and math.abs(v.lateral)<=(front and active and 53 or 20)))
+            and v.rise and math.abs(v.rise-60)<=32
     end
-    local function sample(o,cursor)
+    local function sample(o,cursor,now,v)
         if disabled then return end
         -- Cursor retention is a continuation only. Never start hiding a
         -- different pawn or acquire any new meshes while out of focus.
@@ -1857,7 +2463,7 @@ return function(api)
             end
         end
         if active then
-            local safe,ok=pcall(api.body.sample,changed,owner,cursor,entry)
+            local safe,ok=pcall(api.body.sample,changed,owner,cursor,entry,now,speed,v)
             if not safe or not ok then leave("body guard") end
             return speed
         end
@@ -1870,7 +2476,7 @@ return function(api)
         return speed
     end
     return {
-        sample=sample,leave=leave,retry=retry,
+        sample=sample,leave=leave,retry=retry,hasRig=hasRig,
         guard=guard,atEye=atEye,available=function() return not disabled end,
         candidates=function() return candidates end,
         active=function() return active end,
@@ -1878,9 +2484,9 @@ return function(api)
             return ("eye motion=%s peak speed=%.1f cursor holds=%d"):format(motion,topSpeed,holds)
         end,
         report=function()
-            return ("first person=%s starts=%d hidden=%d peak=%d restored=%d retries=%d last=%s"):format(
-                phase,starts,count-(entry and entry.skipped or 0)-(api.body.shown() and 1 or 0),
-                peak,restores,retries,last)
+            return ("first person=%s starts=%d hidden=%d peak=%d restored=%d retries=%d last=%s shadows=%d/%d"):format(
+                phase,starts,api.body.full() and 0 or count-(entry and entry.skipped or 0)-(api.body.visible() and 1 or 0),
+                peak,restores,retries,last,shadowStarts,shadowStops)
         end
     }
 end
@@ -2170,10 +2776,25 @@ return function(api)
         if room then return (i>5 and 150 or 120)+30*weight,80 end
         return 100+700*weight,60+30*weight
     end
+    -- Optional extra travel is confined to the exploration request. Keep
+    -- the original FOV at both ends, including in rooms with a fixed lens.
+    local function bounds(room)
+        if api.controls.extended then return room and 90 or 80,room and 300 or 1000 end
+        return room and 120 or 100,room and 180 or 800
+    end
+    local function fov(length,room)
+        return room and 80 or math.min(90,math.max(60,60+30*(length-100)/700))
+    end
+    local function native(shot,room)
+        for i=0,room and 10 or 5 do
+            local length,angle=distance(i,room)
+            if math.abs(length-shot.length)<=.35 and math.abs(angle-shot.fov)<=.25 then return length end
+        end
+    end
     -- The classic presets use finer steps up close. Round in the travel
     -- direction so changing the setting never moves the lens by itself.
     local function tuned(shot,room,steps,level)
-        local min,max=room and 120 or 100,room and 180 or 800
+        local min,max=bounds(room)
         local direction=steps>0 and 1 or -1
         local length=shot.length
         local origin=room and 120 or 200
@@ -2184,13 +2805,29 @@ return function(api)
             local nextIndex=direction>0 and math.floor(position+.0001)+1 or math.ceil(position-.0001)-1
             length=math.max(min,math.min(max,origin+nextIndex*unit))
         end
-        if math.abs(length-shot.length)<.001 then return shot,length==max end
-        local angle=room and 80 or 60+30*(length-100)/700
-        return {length=length,fov=angle,x=shot.x,y=shot.y,z=shot.z,actor=shot.actor,tuned=true},length==max
+        local wide=length==max and not api.controls.extended
+        if math.abs(length-shot.length)<.001 then return shot,wide end
+        return {length=length,fov=fov(length,room),x=shot.x,y=shot.y,z=shot.z,actor=shot.actor,tuned=true},wide
     end
     local function advance(shot,room,steps,level)
         if level and level>0 and steps~=0 then return tuned(shot,room,steps,level) end
         local wide=room and 10 or 5
+        if level==0 and steps~=0 and api.controls.extended then
+            local lo,hi=bounds(room)
+            local stops=room and {lo,100,110} or {lo,90}
+            for i=0,wide do stops[#stops+1]=distance(i,room) end
+            for x=room and 190 or 850,hi,room and 10 or 50 do stops[#stops+1]=x end
+            local x=shot.length
+            for _=1,math.abs(steps) do
+                if steps>0 then
+                    for _,s in ipairs(stops) do if s>x+.02 then x=s;break end end
+                else
+                    for i=#stops,1,-1 do if stops[i]<x-.02 then x=stops[i];break end end
+                end
+            end
+            if x==shot.length then return shot,false end
+            return {length=x,fov=fov(x,room),x=shot.x,y=shot.y,z=shot.z,actor=shot.actor,tuned=true},false
+        end
         for i=0,wide do
             local length,fov=distance(i,room)
             -- On returning to Game from an intermediate custom distance,
@@ -2210,7 +2847,7 @@ return function(api)
             end
         end
     end
-    return {poll=poll,reset=reset,stop=stop,advance=advance,phase=function()
+    return {poll=poll,reset=reset,stop=stop,advance=advance,bounds=bounds,fov=fov,native=native,phase=function()
         return ("wheel sampler=%s frames %d recovered %d paired %d stale %d"):format(
             phase,ticks,caught,paired,invalid)
     end,regular=function()
@@ -2223,6 +2860,239 @@ end
 
 end
 api.zoom=makeZoom()(api)
+local function makeMemory()
+-- Persist only two on-foot arm lengths, in hundredths. A character, camera
+-- handle, pivot, FOV or a shortened wall distance never belongs in this file.
+return function(api)
+    local file,tag="DragoHorse_CameraPlusZoom.txt","DragoHorse_CameraPlusZoom"
+    local m={}
+    local saved,pending={},{}
+    local loaded,dirty,candidate
+    local area,switched,resume,fast
+    local returns,doors,parties,lastPath=0,0,0,"none"
+    local rechecks=0
+    local state,writes,restores="default",0,0
+    local last="idle"
+    local function read()
+        local dir=api.field(api.field(api.field(_SP,"PathUtil"),"DirectoryType"),"Saved")
+        if not dir then return end
+        local data=api.call(_SP.LoadManager,"LoadFileToString",file,tag,dir)
+        if type(data)=="string" and #data<=32 then return data:match("^%s*(CZ1 %d+ %d+)%s*$") end
+    end
+    local function decode(s,lo,hi)
+        if not s or #s>6 then return end
+        if s=="0" then return 0 end
+        -- tonumber is optional in the navigation environment.
+        local value=0
+        for i=1,#s do
+            value=value*10+("0123456789"):find(s:sub(i,i),1,true)-1
+        end
+        if value>=lo and value<=hi then return value end
+    end
+    local function load()
+        if loaded then return end
+        api.controls.load()
+        loaded=true
+        local data=read()
+        if not data then return end
+        local a,b=data:match("^CZ1 (%d+) (%d+)$")
+        local min,max=api.zoom.bounds(false)
+        a=decode(a,min*100,max*100)
+        min,max=api.zoom.bounds(true)
+        b=decode(b,min*100,max*100)
+        if not a or not b then state="invalid";return end
+        if a>0 then saved[false],pending[false]=a,a end
+        if b>0 then saved[true],pending[true]=b,b end
+        state="loaded"
+    end
+    local function save(a,b)
+        if saved[false]==a and saved[true]==b then last="unchanged";return end
+        local data=("CZ1 %d %d"):format(a or 0,b or 0)
+        local ok,done=pcall(api.write,file,data)
+        if ok and done and read()==data then
+            saved[false],saved[true],state,writes=a,b,"saved",writes+1
+            last="verified"
+        else state,last="save unavailable","write failed" end
+    end
+    function m.restrict()
+        if api.controls.extended then return end
+        local function trim(room)
+            local lo,hi=api.zoom.bounds(room)
+            local function clamp(x) return x and math.min(hi*100,math.max(lo*100,x)) end
+            pending[room]=clamp(pending[room])
+            return clamp(saved[room])
+        end
+        -- Both slots change together. Keep the active session in range
+        -- even when the storage service refuses the write.
+        local outside,inside=trim(false),trim(true)
+        save(outside,inside)
+        saved[false],saved[true]=outside,inside
+        if resume then
+            local lo,hi=api.zoom.bounds(resume.room)
+            resume.value=math.min(hi*100,math.max(lo*100,resume.value))
+        end
+    end
+    function m.reset()
+        if dirty then last="interrupted" end
+        dirty,candidate=nil,nil
+    end
+    -- Preserve only a number from the last verified exploration request.
+    -- A menu may arrive before the wheel's save delay expires. In that case
+    -- wait for confirmation after the interruption before writing anything.
+    function m.interrupt(room,length)
+        if type(room)~="boolean" then return end
+        local value=saved[room]
+        if dirty and type(length)=="number" then
+            local lo,hi=api.zoom.bounds(room)
+            if length>=lo and length<=hi then value=math.floor(length*100+.5) end
+        end
+        if value then resume={room=room,value=value} end
+    end
+    -- In Game sensitivity an ordinary native stop owns no correction.
+    -- Wake on the first exploration sample after a menu, but leave a
+    -- matching native stop alone. Never promote a pending startup restore.
+    function m.pause()
+        if area~=nil and not resume and not dirty and not fast then
+            if saved[area] and not pending[area] then
+                resume={room=area,value=saved[area],passive=true}
+            end
+            pending[area]=saved[area]
+            candidate=nil
+        end
+    end
+    function m.switch() switched=true end
+    function m.preferred(room) return saved[room] and saved[room]/100 end
+    function m.enterEye(room)
+        pending[room],fast,resume,candidate=nil,nil,nil,nil
+    end
+    function m.wake() return resume or (dirty and dirty.wake) or (switched and (saved[false] or saved[true])) end
+    function m.quick(room) return fast and fast.room==room and pending[room] and not dirty end
+    function m.party(room) return m.quick(room) and fast.path=="party" end
+    function m.waiting(now)
+        return fast and now-fast.start<.65 and not dirty
+    end
+    -- If the game's own transition supersedes a request, re-arm just
+    -- the saved scalar for two stable native samples. The slow path has
+    -- no further retry. A subsequent wheel event always takes precedence.
+    function m.recheck(room)
+        if dirty or not saved[room] or room~=area then return end
+        pending[room],candidate,fast=saved[room],nil,nil
+        rechecks,state=rechecks+1,"rechecking"
+    end
+    -- Do not sample game-owned menu or dialogue shots. The camera guard
+    -- calls visit only after it recognizes the local exploration view.
+    function m.visit(room,now)
+        if switched or (area~=nil and room~=area) then
+            candidate=nil
+            if dirty and dirty.room~=nil and dirty.room~=room then dirty=nil end
+            pending[room]=saved[room]
+            local nativeWide=pending[room]==(room and 18000 or 80000)
+            fast=pending[room] and not nativeWide and {room=room,path=switched and "party" or "door",start=now}
+        elseif resume and resume.room==room and not dirty then
+            candidate=nil
+            pending[room]=resume.value
+            fast={room=room,path="resume",start=now,passive=resume.passive}
+        end
+        if fast and (dirty or now-fast.start>1.5) then fast=nil end
+        area,switched,resume=room,false,nil
+    end
+    function m.take(room,now,shot)
+        if not m.quick(room) then return end
+        local goal,path=pending[room],fast.path
+        if fast.passive then
+            local stop=api.zoom.native(shot,room)
+            if not stop then return end
+            if math.abs(goal-stop*100)<=1 then
+                fast,pending[room],candidate,state=nil,nil,nil,"matched"
+                return
+            end
+        end
+        fast,pending[room],candidate=nil,nil,nil
+        if path=="resume" then returns=returns+1
+        elseif path=="door" then doors=doors+1
+        else parties=parties+1 end
+        if goal~=saved[room] then dirty={room=room,time=now} end
+        restores,state,lastPath=restores+1,"requested",path
+        return goal/100,path
+    end
+    function m.turn(now)
+        -- Wheel input on the very first frame back still needs early
+        -- registry resolution, even though it cancels the saved target.
+        local wake=resume~=nil or (dirty and dirty.wake)
+        if resume then pending[resume.room]=nil end
+        fast,resume=nil,nil
+        dirty,candidate,last={time=now,wake=wake},nil,"waiting for stable zoom"
+    end
+    function m.active(now,body,v)
+        load()
+        -- Survey 24 timed out while a native 553.6 stop was still at
+        -- 553.3. Keep the two matching samples, including the FOV check.
+        if dirty and now-dirty.time>(dirty.tracking and 5 or 2.1) then
+            local why=last
+            m.reset()
+            last="timeout "..why
+        end
+        -- Avoid waking the registry checks for a wall, a special FOV or
+        -- a pending indoor preference while exploring the street.
+        if body and type(v.fov)=="number" and v.collision~="true" then
+            if resume or fast then return true end
+            local track=dirty or switched or saved[false] or saved[true]
+            if track and (dirty or switched or area~=false or pending[false])
+                and math.abs(v.fov-api.zoom.fov(body.length,false))<=.4 then return true end
+            if track and (dirty or switched or area~=true or pending[true])
+                and body.length<=300.1 and math.abs(v.fov-80)<=.4 then return true end
+        end
+        candidate=nil
+    end
+    -- Caller has already verified the live exploration camera and owner.
+    -- A deliberate scroll wins even if it arrives during startup.
+    function m.observe(room,now,shot,corrected)
+        if dirty then
+            if dirty.room~=nil and dirty.room~=room then m.reset();return end
+            dirty.room=room
+            pending[room]=nil
+            if now-dirty.time<.45 then return end
+        elseif corrected or not pending[room] then candidate=nil;return end
+        if not shot or math.abs(shot.fov-api.zoom.fov(shot.length,room))>.4 then
+            if dirty then last="view obstructed or settling" end
+            candidate=nil;return
+        end
+        -- Native interpolation can approach 346.4 without ever repeating
+        -- the same hundredth. Compare against a known stop on both axes.
+        if dirty then dirty.tracking=true end
+        local length=corrected and shot.length or api.zoom.native(shot,room)
+        if not length then last="between stops";candidate=nil;return end
+        local value=math.floor(length*100+.5)
+        local lo,hi=api.zoom.bounds(room)
+        if value<lo*100 or value>hi*100 then candidate=nil;return end
+        if not candidate or candidate.room~=room or candidate.value~=value then
+            candidate={time=now,room=room,value=value}
+            return
+        end
+        if now-candidate.time<(dirty and .15 or .24) then return end
+        candidate=nil
+        if dirty then
+            dirty=nil
+            if room then save(saved[false],value) else save(value,saved[true]) end
+            return
+        end
+        local goal=pending[room]
+        pending[room],fast=nil,nil
+        if math.abs(goal-value)<=1 then state="matched";return end
+        restores,state=restores+1,"requested"
+        return goal/100
+    end
+    function m.confirm() state="restored" end
+    function m.report()
+        return ("zoom memory=%s outdoor %.2f indoor %.2f writes %d requests %d last wheel=%s resumes %d doors %d parties %d path %s rechecks %d"):format(
+            state,(saved[false] or 0)/100,(saved[true] or 0)/100,writes,restores,last,
+            returns,doors,parties,lastPath,rechecks)
+    end
+    return m
+end
+
+end
+api.memory=makeMemory()(api)
 local function makeMode()
 -- One owned camera request at a time. Never edit the game's origin, input
 -- flags or zoom maps. A wheel return may need a separate third-person shot.
@@ -2235,19 +3105,70 @@ return function(api)
     local zoom={state="idle",fixes=0,released=0,steps=0}
     local shoulder={wanted=false,starts=0,stops=0,last="centered"}
     local crossing={kept=0,restarts=0,resumed=0,last="none"}
-    local blends={wheel=0,shoulder=0,frames=0,manual=0}
+    local party={attempts=0,confirmed=0}
+    local handoff={lift=0,ride=0,eye=0,swap=0,mount=0,dismount=0,settled=0,deferred=0}
+    local mountZoom={moving=0,clamps=0,inward=0,outward=0}
+    local dismount={waits=0,direct=0,expired=0}
+    local blends={wheel=0,shoulder=0,frames=0,manual=0,lag=0,lost=0}
     local function mix(a,b,u) return a+(b-a)*u end
+    local eyeHeight,eyeSource,carriedSpeed=60,"unmeasured",0
+    -- Sum independent, finite wheel strokes. A later notch no longer
+    -- changes the acceleration of a stroke already being displayed.
+    -- Keep only unfinished strokes in the current direction.
+    local strokeDuration=.392
+    local function strokes(b,old,add,now,when)
+        local list
+        if old and old.strokes and old.delta*add>0 and #old.strokes<32 then
+            list=old.strokes
+            carriedSpeed=carriedSpeed+1
+        else list={};add=b.delta end
+        -- A longer overlap carries the lens through slightly uneven wheel
+        -- spacing. Direction changes discard the old tail immediately.
+        -- The previous stroke owns the time before this wheel event.
+        -- Without the phase offset, later ticks get a frame's head start.
+        local elapsed=math.min(.05,math.max(0,now-b.last))
+        local age=when and math.min(elapsed,math.max(0,now-when)) or elapsed
+        list[#list+1]={length=add,time=age-elapsed}
+        b.strokes=list
+    end
+    -- Integrate three moving averages (196, 140 and 56 ms). Express
+    -- the widths in 28 ms units. The first window is exactly half the
+    -- duration, so symmetry leaves only two knots in the first half.
+    local function remainingStroke(seconds)
+        if seconds<=0 then return 1 end
+        local x=math.min(seconds,strokeDuration-seconds)*14/strokeDuration
+        local fraction=(x^3-math.max(0,x-2)^3-math.max(0,x-5)^3)/(6*2*5*7)
+        return seconds<strokeDuration/2 and 1-fraction or fraction
+    end
     local function smooth(blend,now,seconds)
         -- Count visible time only. A long background frame or delayed
         -- camera response must never jump directly to the destination.
-        blend.time=(blend.time or 0)+math.max(0,math.min(.05,now-blend.last))
+        local dt=math.max(0,math.min(.05,now-blend.last))
+        blend.time=(blend.time or 0)+dt
         blend.last=now
+        local list=blend.strokes
+        if list then
+            local left=0
+            for i=#list,1,-1 do
+                local s=list[i]
+                s.time=s.time+dt
+                if s.time>=strokeDuration then table.remove(list,i)
+                else
+                    left=left+s.length*remainingStroke(s.time)
+                end
+            end
+            return math.max(0,math.min(1,1-left/blend.delta))
+        end
         local u=math.min(1,blend.time/seconds)
-        return u*u*(3-2*u)
+        -- Cubic Hermite with zero terminal speed. Repeated wheel events
+        -- inherit the displayed speed instead of braking at every notch.
+        local slope=blend.slope
+        blend.speed=blend.delta/seconds*(1-u)*(6*u+slope*(1-3*u))
+        return u*u*(3-2*u)+slope*u*(1-u)*(1-u)
     end
     -- Both on-foot presets use the same lateral distance. The default socket
     -- heights can differ even on the same pawn at opposite sides of a door.
-    local function offset() return shoulder.wanted and 32 or 0 end
+    local function offset() return shoulder.wanted and api.controls.width or 0 end
     local wideStats={confirmed=0,released=0,pose="none",native="none",pulses=0}
     local sync={waits=0,extra=0,held=0,kind="none",low="none",resumes=0,lastRemaining="-"}
     local sideStats={kept=0,repaired=0,wheel=0,held=0,fresh=0,delay="-"}
@@ -2313,6 +3234,11 @@ return function(api)
         end
         r.tries=r.tries+1
         if call(r.system,"StopStateEntryPointModify",r.handle)==true then
+            -- The proxy can still report our final target until next tick.
+            -- Only its exact value may be reused on this same sample.
+            if r.applied and r.applied~=0 and r.context.sys==r.system and r.tries==1 then
+                r.context.releasedLift={x=r.liftX,y=r.liftY,z=r.applied}
+            end
             owned=nil
             if r.side then shoulder.stops=shoulder.stops+1
             elseif r.correction then zoom.released=zoom.released+1
@@ -2326,7 +3252,19 @@ return function(api)
             status("Stopping","Restoring third person","release retry")
         end
     end
+    local function suspend()
+        local r=owned
+        if not r or r.stopping then return end
+        if r.correction and returning then
+            local goal=returning.target or returning.shot
+            api.memory.interrupt(r.indoor,goal and goal.length)
+        elseif r.carried then api.memory.interrupt(r.indoor) end
+    end
     local function exit(why,failed)
+        if why=="view changed" then
+            suspend()
+            api.memory.reset()
+        end
         dial=nil
         endReturn(why)
         prior=nil
@@ -2347,7 +3285,7 @@ return function(api)
     -- Re-entering first person at maximum can restore the endpoint
     -- directly, without a new blend to start the settling check.
     local function checkWideReturn(t)
-        if not t.indoor and math.abs(t.shot.length-800)<.01 and math.abs(t.shot.fov-90)<.1 then
+        if not api.controls.extended and not t.indoor and math.abs(t.shot.length-800)<.01 and math.abs(t.shot.fov-90)<.1 then
             t.landing=true
             wideStats.pose="saved"
         end
@@ -2364,7 +3302,8 @@ return function(api)
         end
         zoom.state,zoom.saved,zoom.current,zoom.drift="checking",r.shot.length,nil,nil
         returning={context=r.context,system=r.system,shot=r.shot,anchor=r.shot,started=now,
-                   indoor=r.indoor,allow=why=="wheel" or r.carried,manual=why=="menu" and wheelExit}
+                   indoor=r.indoor,allow=why=="wheel" or r.carried,manual=why=="menu" and wheelExit,
+                   natural=r.party}
         if r.carried and not r.indoor then
             -- A tuned distance does not identify a native wheel slot. At
             -- 110 the game can still be nine notches short of maximum.
@@ -2385,7 +3324,7 @@ return function(api)
         if owned and not owned.correction then
             -- Switch handles together on a validated frame, including after
             -- an Alt-click. Don't wait for the centered zoom to settle first.
-            if shoulder.wanted and owned.confirmed and owned.context==o then
+            if (shoulder.wanted or owned.carried) and owned.confirmed and owned.context==o then
                 owned.menuExit=true
                 status("Pending",cursor and "Release Alt to switch views" or "Restoring third person","shoulder return")
             else back("menu",owned.now) end
@@ -2439,10 +3378,15 @@ return function(api)
         local actor=shot and shot.actor
         b.bSpringArmLengthOverride=not side
         if not side then b.SpringArmLength=length end
+        -- During a handoff the character height may still be blending.
+        -- An arm-only request lets both native offsets finish independently.
+        local free=shot and shot.natural and not side and amount==0
+            and type(field(b,"bSocketOffsetOverride"))=="boolean"
+        if free then actor=nil end
         b.bActorOffsetOverride=not shot or actor~=nil
-        if not shot then b.ActorOffset=UE.FVector(0,0,60)
+        if not shot then b.ActorOffset=UE.FVector(0,0,eyeHeight)
         elseif actor then b.ActorOffset=UE.FVector(actor.x,actor.y,actor.z) end
-        b.bSocketOffsetOverride=true
+        b.bSocketOffsetOverride=not free
         b.SocketOffset=shot and UE.FVector(shot.x,amount,shot.z) or UE.FVector(0,0,0)
         b.bCameraFOVOverride=not side
         if not side then b.CameraFOV=fov end
@@ -2454,7 +3398,7 @@ return function(api)
                 and (type(relative)~="boolean" or check.bIsRelativeYawLimit==false)) then return end
         elseif (type(y)=="boolean" and check.bYawLimitOverride~=false)
             or (type(p)=="boolean" and check.bPitchLimitOverride~=false) then return end
-        if cfg.bZoomResetEnabled~=false or not check.bSocketOffsetOverride then return end
+        if cfg.bZoomResetEnabled~=false or check.bSocketOffsetOverride~=(not free) then return end
         if side then
             if check.bSpringArmLengthOverride~=false or check.bCameraFOVOverride~=false then return end
         elseif not (check.bSpringArmLengthOverride and math.abs(check.SpringArmLength-length)<.001
@@ -2463,7 +3407,8 @@ return function(api)
             if not matches(check.SocketOffset,shot.x,amount) or math.abs(check.SocketOffset.Z-shot.z)>.001
                 or check.bActorOffsetOverride~=(actor~=nil) or (actor and (not matches(check.ActorOffset,actor.x,actor.y)
                 or math.abs(check.ActorOffset.Z-actor.z)>.001)) then return end
-        elseif not (check.bActorOffsetOverride and check.ActorOffset.Z==60 and check.SocketOffset.Y==0) then return end
+        elseif not (check.bActorOffsetOverride and math.abs(check.ActorOffset.Z-eyeHeight)<.001
+            and check.SocketOffset.Y==0) then return end
         return cfg,explicit and area or "inherited"
     end
     -- If the binding exposes a named additive mode, let the new pawn
@@ -2513,9 +3458,170 @@ return function(api)
             and b.bYawLimitOverride==false and b.bPitchLimitOverride==false
             and matches(b.TargetOffset,x,y) and b.TargetOffset.Z==0 then return cfg end
     end
+    -- TargetOffset is world-space. Keep the eye in front of the pawn
+    -- while looking down, independent of free-look yaw. Never attach the
+    -- camera to an animated head, inherit its roll, or change aim.
+    local nudges,retired,maxShift=0,0,0
+    local basis="idle"
+    local function lean(o,r,v,now)
+        if r.noLean then return end
+        local pitch,yaw=angle(v.pitch),angle(v.yaw)
+        if not pitch or not yaw then return end
+        local u=api.body.shown() and math.min(1,math.max(0,(-pitch-22)/48)) or 0
+        local face=api.body.forward()
+        local reach,extra,z,bodyYaw=api.body.offsets()
+        local distance=face and reach or (16+extra)*u*u*(3-2*u)
+        local px,py,pz=r.leanX or 0,r.leanY or 0,r.leanZ or 0
+        local elapsed=math.max(0,now-(r.leanTime or now-.012))
+        local dt=math.min(.025,elapsed)
+        r.leanTime=now
+        if distance>0 then
+            local facing=angle(bodyYaw)
+            if face and not facing then return end
+            if facing then
+                -- A real body turn follows the short arc across +/-180.
+                -- The lens must not pass through the neck on a reversal.
+                local a=r.facing or facing
+                local delta=angle(facing-a)
+                local step=math.min(math.abs(delta)*(1-math.exp(-dt/.05)),dt*310)
+                r.facing=math.abs(delta)<.1 and facing or angle(a+(delta<0 and -step or step))
+                yaw,basis=r.facing,"pawn"
+                if math.abs(delta)>=.1 then r.leanUntil=now+.13 end
+            elseif r.facing then yaw=r.facing
+            else basis="view" end
+        elseif px==0 and py==0 and pz==z then r.facing=nil;return end
+        local x,y=distance*math.cos(math.rad(yaw)),distance*math.sin(math.rad(yaw))
+        -- Follow the outside of a turn. A straight interpolation between
+        -- opposite facing directions would travel through the head.
+        local radius=math.sqrt(px*px+py*py)
+        local orbit=face and radius>=29
+        if orbit then
+            -- Older Lua runtimes ignore atan's second argument. Keep the
+            -- quadrant on either side of the -180/180 degree boundary.
+            local atan2=math.atan2 or math.atan
+            local a=math.deg(atan2(py,px))
+            local arc=math.max(-dt*310,math.min(dt*310,angle(yaw-a)))
+            -- A throttled cursor update can span two or three game ticks.
+            -- Leave room for a fast bow without speeding up the return.
+            local grow=math.min(.085,elapsed)*210
+            local length=radius+math.max(-dt*65,math.min(grow,distance-radius))
+            x,y=length*math.cos(math.rad(a+arc)),length*math.sin(math.rad(a+arc))
+        end
+        local dx,dy=x-px,y-py
+        local dz=z-pz
+        local gap=math.sqrt(dx*dx+dy*dy)
+        if (gap<.0001 and math.abs(dz)<.0001) or dt==0 then return end
+        -- Filter horizontal motion together, including the return to zero.
+        -- No discontinuity at yaw wrap, no change to the user's aim. Only
+        -- replace a confirmed request while moving, and bound a late frame.
+        local moving=gap>.045
+        if moving and not orbit then
+            local u=math.min(1-math.exp(-dt/.037),100*dt/gap)
+            x,y=px+u*dx,py+u*dy
+        end
+        if math.abs(dz)>.035 then
+            z=pz+math.max(-dt*16,math.min(dt*16,dz*(1-math.exp(-dt/.09))))
+        end
+        if moving or math.abs(dz)>.035 then r.leanUntil=now+.13 end
+        local shifted=x~=0 or y~=0 or z~=0
+        local ok,cfg=pcall(function()
+            local target=field(field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo"),"TargetOffset")
+            if not target or not matches(target,px,py) or math.abs(target.Z-pz)>.001 then
+                -- A direct swap can expose the outgoing eye's offset while
+                -- the new pawn blends in. Wait for neutral without writing
+                -- through an unknown target or inheriting the old rig.
+                if r.party and not r.leanX and now-r.started<1.10 then return false end
+                return
+            end
+            local c=config(look.limits=="inherited")
+            local b=c.BoneOverrideConfig
+            if type(field(b,"bTargetOffsetOverride"))~="boolean" then return end
+            b.bTargetOffsetOverride=shifted
+            b.TargetOffset=UE.FVector(x,y,z)
+            c.BoneOverrideConfig=b
+            b=c.BoneOverrideConfig
+            if b.bTargetOffsetOverride==shifted and matches(b.TargetOffset,x,y)
+                and math.abs(b.TargetOffset.Z-z)<.001 then return c end
+        end)
+        if ok and cfg==false then
+            if not r.waited then handoff.eye=handoff.eye+1;r.waited=true end
+            return
+        end
+        if not ok or not cfg then
+            r.noLean=true
+            -- A live shift must not remain pinned after an unexpected
+            -- change in target ownership or a failed vector round trip.
+            if px~=0 or py~=0 or pz~=0 then exit("eye adjustment lost") end
+            return
+        end
+        -- Replace only the camera request, keeping the same visibility
+        -- ledger. A failed stop never permits a second live handle.
+        if call(r.system,"StopStateEntryPointModify",r.handle)~=true then
+            r.tries,r.stopping,r.reason=1,true,"eye adjustment stop"
+            near.leave(r.reason)
+            return
+        end
+        retired=retired+1
+        local success,h=pcall(function()
+            return r.system:EnableStateEntryPointModify(r.ep,r.tag,cfg,0)
+        end)
+        if not success or (type(h)~="table" and type(h)~="userdata") then
+            owned=nil
+            near.leave("eye adjustment rejected")
+            if success then lock("no release handle") else unavailable("eye adjustment rejected") end
+            return
+        end
+        r.handle,r.leanX,r.leanY,r.leanZ=h,x,y,z
+        maxShift=math.max(maxShift,math.sqrt((x-px)^2+(y-py)^2+(z-pz)^2))
+        nudges=nudges+1
+    end
+    -- Third-person lift lives on the world-space target, never on a saved
+    -- shot. Preserve any horizontal handoff already in this same request.
+    -- A non-neutral game target belongs to another camera. Leave it alone.
+    local liftState,rideState="default","idle"
+    local function withLift(o,cfg,n)
+        local origin=field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo")
+        local t=field(origin,"TargetOffset")
+        if not t then return end
+        if not (matches(t,0,0) and math.abs(t.Z)<=.001) then
+            local old=o.releasedLift
+            if not (old and matches(t,old.x,old.y) and math.abs(t.Z-old.z)<=.001) then return end
+            handoff.lift=handoff.lift+1
+        end
+        local b=cfg.BoneOverrideConfig
+        if type(field(b,"bTargetOffsetOverride"))~="boolean" then return end
+        local x,y=0,0
+        if b.bTargetOffsetOverride then x,y=b.TargetOffset.X,b.TargetOffset.Y end
+        b.TargetOffset=UE.FVector(x,y,n)
+        b.bTargetOffsetOverride=true
+        cfg.BoneOverrideConfig=b
+        b=cfg.BoneOverrideConfig
+        return b.bTargetOffsetOverride and matches(b.TargetOffset,x,y) and math.abs(b.TargetOffset.Z-n)<.001,x,y
+    end
+    local function targetOnly()
+        local cfg=UE.FSPCameraStateOverrideConfig()
+        local b=cfg.BoneOverrideConfig
+        cfg.bZoomResetEnabled=false
+        b.bSocketOffsetOverride,b.bActorOffsetOverride=false,false
+        b.bCameraFOVOverride,b.bSpringArmLengthOverride=false,false
+        b.bYawLimitOverride,b.bPitchLimitOverride=false,false
+        cfg.BoneOverrideConfig=b
+        b=cfg.BoneOverrideConfig
+        if cfg.bZoomResetEnabled==false and b.bSocketOffsetOverride==false and b.bActorOffsetOverride==false
+            and b.bCameraFOVOverride==false and b.bSpringArmLengthOverride==false
+            and b.bYawLimitOverride==false and b.bPitchLimitOverride==false then return cfg end
+    end
     local function request(o,now,indoor,shot,correction,carried,side,prepared)
         local sys=o.sys
+        local rideArm=side and (o.saddle or o.mode=="mount") and o.rideArm or nil
         local function reject(why)
+            if rideArm then o.rideArm,o.rideBlend=nil,nil;rideState=why;return end
+            if side and o.saddle then shoulder.last=why;return end
+            if side and (o.mode=="mount" or not shoulder.wanted) then
+                o.frameFailed=true
+                if o.mode=="mount" then rideState=why else liftState=why end
+                return
+            end
             if side then shoulder.wanted,shoulder.last=false,why;return end
             if correction then endReturn(why);return end
             unavailable(why)
@@ -2527,13 +3633,51 @@ return function(api)
             return reject("method binding")
         end
         local target=(correction or side) and shot or nil
+        if correction and returning and returning.natural then shot.natural=true end
         local amount=(target or prepared) and offset() or 0
+        if not correction and not side then
+            -- Recheck the resting height on every entry. Show body applies
+            -- its small pose adjustments separately from this reference.
+            local measured,z,source=pcall(api.body.eyeHeight,o.pawn)
+            if measured then eyeHeight,eyeSource=z,source
+            else eyeHeight,eyeSource=60,"default" end
+        end
         local ok,cfg,limits=true,prepared
         if not cfg then ok,cfg,limits=pcall(config,false,target,side,amount) end
         -- A binding that cannot round-trip both vectors gets a new clean
         -- struct with both angle overrides disabled. Only submit one handle.
         if not ok or not cfg then ok,cfg,limits=pcall(config,true,target,side,amount) end
         if not ok or not cfg then return reject("config binding") end
+        local lift=(correction or side) and api.controls.lift or 0
+        local applied,liftX,liftY=0
+        if lift~=0 then
+            local ready,acceptedLift,x,y=pcall(withLift,o,cfg,lift)
+            if ready and acceptedLift then
+                liftX,liftY=x,y
+                applied,liftState=lift,"requested"
+            else
+                liftState="unavailable"
+                -- Never submit a partially written config after a failed
+                -- readback. A zoom correction is still safe on a clean copy.
+                if side and amount==0 then return reject("height unavailable") end
+                if prepared then return reject("target unavailable") end
+                ok,cfg,limits=pcall(config,true,target,side,amount)
+                if not ok or not cfg then return reject("config binding") end
+            end
+        end
+        -- Add distance to the same framing handle. The mount still owns
+        -- speed FOV, pitch, collision and the rider's vertical pivot.
+        if rideArm then
+            local ready,acceptedArm=pcall(function()
+                local b=cfg.BoneOverrideConfig
+                b.bSpringArmLengthOverride,b.SpringArmLength=true,rideArm
+                cfg.BoneOverrideConfig=b
+                b=cfg.BoneOverrideConfig
+                return b.bSpringArmLengthOverride==true and math.abs(b.SpringArmLength-rideArm)<.01
+                    and b.bCameraFOVOverride==false and b.bActorOffsetOverride==false
+            end)
+            if not ready or not acceptedArm then return reject("ride arm unavailable") end
+        end
         if not correction and not side then attempts=attempts+1 end
         -- Lowest tag and priority. Do not compete with skill or film cameras.
         local success,handle=pcall(function()
@@ -2546,7 +3690,8 @@ return function(api)
             return lock("no release handle")
         end
         owned={handle=handle,system=sys,context=o,started=now,now=now,tries=0,
-               indoor=indoor,shot=shot,correction=correction,carried=carried,side=side,offset=amount}
+               lift=lift,applied=applied,liftX=liftX,liftY=liftY,indoor=indoor,shot=shot,
+               correction=correction,carried=carried,side=side,offset=amount,rideArm=rideArm}
         if side then
             owned.horizontal=prepared and o.height and o.height.yaw
             owned.additive=prepared~=nil and not owned.horizontal
@@ -2557,6 +3702,7 @@ return function(api)
             zoom.fixes,zoom.state=zoom.fixes+1,"correcting"
             return
         end
+        owned.ep,owned.tag=ep,tag
         accepted=accepted+1
         if indoor then roomStarts=roomStarts+1 end
         look={limits=limits,view={},control={}}
@@ -2564,9 +3710,23 @@ return function(api)
     end
     -- Use the measured spring arm, never the projected distance behind the
     -- pawn. The latter changes with pitch and collision. Copy only numbers.
-    local function capture(o,b,v,indoor,fromSide)
+    local function capture(o,b,v,indoor,fromSide,previous,swapping)
         local sideOK=math.abs(b.y)<.5 or (fromSide and math.abs(b.y-offset())<.5)
-        if not (b.length>=(indoor and 119.9 or 99.9) and b.length<=(indoor and 180.1 or 800.1)
+        local lo,hi=indoor and 120 or 100,indoor and 180 or 800
+        if swapping then
+            -- The first fresh sample on a direct party change can still
+            -- be between our last extended distance and a stock stop.
+            -- Accept only residual motion towards center on the same side.
+            lo,hi=api.zoom.bounds(indoor)
+            local side=offset()
+            sideOK=sideOK or (fromSide and side~=0 and b.y/side>=0 and b.y/side<=1)
+        end
+        if owned and owned.correction and owned.indoor==indoor then lo,hi=api.zoom.bounds(indoor) end
+        -- The engine may publish the released arm one update late. Only
+        -- accept the exact confirmed distance from this pawn's doorway
+        -- or dismount. This sample can start a blend but is never saved.
+        if previous and math.abs(b.length-previous.length)<.01 then lo,hi=previous.length,previous.length end
+        if not (b.length>=lo-.1 and b.length<=hi+.1
             and sideOK and math.abs(b.x)<.5 and math.abs(b.z)<100
             and type(v.fov)=="number" and v.fov>=55 and v.fov<=95) then return end
         local shot={length=b.length,x=b.x,y=b.y,z=b.z,fov=v.fov}
@@ -2624,7 +3784,7 @@ return function(api)
     local function trackWheel(t,delta)
         -- Count even the pulses that leave the displayed close-up at 100.
         -- Only an isolated last step with native drift already beyond the
-        -- penultimate stop qualifies for the short zoom handoff.
+        -- penultimate stop qualifies for the short Survey 13 handoff.
         t.quick=not t.scrolled and t.remaining==0 and delta==1 and t.shot.length>=727.18
         t.scrolled=true
         countTravel(t,delta)
@@ -2646,12 +3806,12 @@ return function(api)
     local function shoulderReturn(o,r,now,indoor,why)
         local shot=r.shot
         back(why,now)
-        if owned or blocked or not shoulder.wanted then return end
-        if why=="menu" then tuning.shoulder=tuning.shoulder+1 end
+        if owned or blocked or (not shoulder.wanted and not r.carried) then return end
+        if why=="menu" and shoulder.wanted then tuning.shoulder=tuning.shoulder+1 end
         if returning and r.carried then
             checkWideReturn(returning)
             request(o,now,indoor,shot,true)
-            if why=="wheel" and owned and owned.correction then
+            if why=="wheel" and shoulder.wanted and owned and owned.correction then
                 sideStats.held=sideStats.held+1
             end
         else
@@ -2706,11 +3866,31 @@ return function(api)
                 else pivot(goal,a,a,0) end
                 if wide then wideStats.pose=target and "learned" or "saved" end
             end
+            local add=goal.length-t.shot.length
             t.shot=goal
             zoom.saved,zoom.steps=goal.length,zoom.steps+1
-            t.blend={from=owned.shot,last=t.blend and t.blend.last or now,wide=wide,
-                     duration=math.min(.32,.16+math.abs(goal.length-owned.shot.length)*.0004)}
-            if wide and not t.indoor then t.blend.duration=math.max(.27,t.blend.duration) end
+            local old=t.blend
+            local delta=goal.length-owned.shot.length
+            local duration=math.min(.32,.16+math.abs(delta)*.0004)
+            if t.restore then
+                -- A map or conversation can already have shown the player
+                -- a native frame. Ease from that frame, never snap to disk.
+                duration=math.min(.36,.17+math.abs(delta)*.00028)
+            end
+            if wide and not t.indoor then duration=math.max(.27,duration) end
+            -- A tangent in [0,3] is monotone. Discard old momentum on
+            -- reversal, after a long frame or at a coincident endpoint.
+            local slope=0
+            if old and old.speed and now-old.last<.1 and math.abs(delta)>.001 then
+                slope=math.min(3,math.max(0,old.speed*duration/delta))
+                if slope>0 then carriedSpeed=carriedSpeed+1 end
+            end
+            t.blend={from=owned.shot,last=old and old.last or t.pulseTime or now,wide=wide,
+                     duration=duration,delta=delta,slope=slope}
+            if goal.tuned and not t.restore and math.abs(delta)>.001 then
+                strokes(t.blend,old,add,now,t.pulseTime)
+            end
+            t.pulseTime=nil
             blends.wheel=blends.wheel+1
         end
         local shot=t.shot
@@ -2720,14 +3900,16 @@ return function(api)
             if u<1 then
                 zoom.state="blending"
                 if u==0 then return end
-                shot=pivot({length=mix(b.from.length,shot.length,u),
-                            fov=mix(b.from.fov,shot.fov,u)},b.from,shot,u)
+                local length=mix(b.from.length,shot.length,u)
+                local fov=api.controls.extended and not t.restore and api.zoom.fov(length,t.indoor)
+                    or mix(b.from.fov,shot.fov,u)
+                shot=pivot({length=length,fov=fov},b.from,shot,u)
             else
                 t.blend=nil
-                if b.wide and t.indoor then return exit("next scroll") end
-                if b.wide then t.landing=true end
+                if b.wide and t.indoor and not t.restoringRoom then return exit("next scroll") end
+                if b.wide and not t.indoor then t.landing=true end
             end
-        elseif owned.offset==offset() then
+        elseif not owned.bridge and owned.offset==offset() and owned.lift==api.controls.lift then
             if t.landing then return finishWide(o,t,now) end
             return
         end
@@ -2741,6 +3923,55 @@ return function(api)
         blends.frames=blends.frames+1
         request(o,now,t.indoor,shot,true)
     end
+    -- Survey 28 recorded a second, engine-driven interpolation across
+    -- doorways. For example, an arm request of 972 from 1000 first read
+    -- 999.4. The FOV advanced by the same fraction. Dropping that handle
+    -- after 150 ms let the engine finish at 180 before restoring 300.
+    -- Recognize two samples of partial progress on the same request,
+    -- then give the native blend its final destination exactly once.
+    local nativeDoors,menuReturns=0,0
+    local function nativeDoor(o,t,body,v,now)
+        local origin=t.departure
+        if not origin or t.path~="door" or not t.restore or not owned or not owned.correction
+            or owned.offset~=0 or shoulder.wanted or v.collision=="true" or not v.back or not v.rise
+            or near.atEye(v) or math.abs(body.y)>.5 or math.abs(body.x)>.5 or math.abs(body.z)>=100
+            or type(v.fov)~="number" or v.fov<55 or v.fov>95 then return end
+        local target=owned.shot
+        local span=target.length-origin.length
+        if math.abs(span)<.01 then return end
+        local u=(body.length-origin.length)/span
+        if t.native then
+            -- Bound both total duration and stalls. Never refresh the
+            -- request here, even if a different camera takes over.
+            if now-t.entry>2.25 or u<0 or u>1.001 or u<t.native-.002 then return end
+            if u>t.native+.0001 then t.native,t.advanced=u,now end
+            return now-t.advanced<.24
+        end
+        if not t.blend or now-t.entry>.60 or u<=0 or u>=.90
+            or math.abs(v.fov-mix(origin.fov,target.fov,u))>.20 then return end
+        if t.probe~=target then
+            t.probe,t.fraction=target,u
+            return
+        end
+        if u<=t.fraction+.0001 then return end
+        exit("next scroll")
+        if owned or blocked then return true end
+        t.native,t.advanced,t.started=0,now,now
+        t.miss,t.probe,t.blend=nil,nil,nil
+        returning=t
+        nativeDoors=nativeDoors+1
+        zoom.current=nil
+        request(o,now,t.indoor,t.shot,true)
+        return true
+    end
+    -- Alt permits verification but no new requests. Apply the latest
+    -- edit in one replacement when the player releases the cursor.
+    local function deferEdit(r,cursor)
+        if not cursor then return false end
+        if not r.deferred then handoff.deferred=handoff.deferred+1 end
+        r.deferred=true
+        return true
+    end
     local function compare(o,body,v,now,cursor)
         local t=returning
         local expected=owned and owned.shot or t.shot
@@ -2748,18 +3979,84 @@ return function(api)
         zoom.current=body.length
         local match=math.abs(delta)<.01 and type(v.fov)=="number" and math.abs(v.fov-expected.fov)<.25
         if owned then
+            -- The proxy reports the rendered FOV, which can trail the
+            -- requested arm during a door transition or an ordinary roll.
+            -- Only advance an acknowledged arm in a bounded exploration
+            -- blend. Still require both final readings before confirming.
+            local transitioning=t.path and now-t.entry<(t.native and 2.25 or 1.10)
+            local blending=t.blend or t.target
+            local progress=not match and blending and not cursor and math.abs(delta)<.02
+                and type(v.fov)=="number" and v.fov>=55 and v.fov<=95 and v.collision~="true"
+                and (transitioning or (now-owned.started<.15 and math.abs(v.fov-expected.fov)<6))
+            if progress then blends.lag=blends.lag+1 end
             if cursor then
+                t.lastCursor=now
                 if t.blend then t.blend.last=now end
                 if t.landing then t.quiet,t.checked=0,nil end
             end
-            if match then
+            if match or progress then
+                t.miss=nil
                 owned.confirmed=true
+                if t.natural and owned.offset==0 then
+                    local measured=capture(o,body,v,t.indoor)
+                    if measured then
+                        expected.x,expected.z,expected.actor=measured.x,measured.z,measured.actor
+                    end
+                end
                 zoom.state="held"
-                if not cursor and (t.target~=nil or t.blend or t.landing or owned.offset~=offset()) then
+                if cursor and (owned.offset~=offset() or owned.lift~=api.controls.lift) then
+                    deferEdit(owned,cursor)
+                else owned.deferred=nil end
+                if match and t.restore and not t.blend and not t.target and math.abs(t.restore-body.length)<.01 then
+                    api.memory.confirm()
+                    t.restore,t.native,t.departure=nil,nil,nil
+                end
+                if owned.bridge and not cursor and v.collision~="true" then
+                    -- Keep the new pawn's actor and vertical socket free
+                    -- until its own preset has converged. Finish on the
+                    -- regular camera-relative shoulder before free look.
+                    local turn=angle(v.yaw)
+                    local steady=owned.lastZ and math.abs(body.z-owned.lastZ)<.05
+                    owned.lastZ=body.z
+                    if math.abs(body.x)<.5 and math.abs(body.z)<100 and
+                        ((steady and now-owned.started>=.25) or now-owned.started>.55 or
+                         not turn or math.abs(angle(turn-owned.bridge))>4 or t.target or
+                         owned.offset~=offset() or owned.lift~=api.controls.lift) then
+                        expected.x,expected.z,expected.actor=body.x,body.z,nil
+                        return step(o,t,now)
+                    end
+                end
+                if not cursor and (t.target~=nil or t.blend or t.landing or owned.offset~=offset() or owned.lift~=api.controls.lift) then
                     if v.collision=="true" then return exit("collision") end
                     return step(o,t,now)
                 end
-            elseif owned.confirmed or now-owned.started>=1.25 then
+            else
+                if not cursor and nativeDoor(o,t,body,v,now) then return end
+                -- A character blend can outlast the normal miss window.
+                -- Only wait for an arm approaching this same saved stop.
+                -- Do not issue another handle or extend the deadline.
+                if owned.bridge and not owned.confirmed and not cursor and not t.target
+                    and v.collision~="true" and now-owned.started<.45 then
+                    local gap=math.abs(delta)
+                    if not owned.gap or gap<owned.gap-.01 then
+                        owned.gap=gap
+                        t.miss=now
+                        return
+                    end
+                end
+                t.miss=t.miss or now
+                if transitioning and not cursor and now-t.miss<.15 then return end
+                if not transitioning and not t.native and not owned.confirmed and now-owned.started<1.25 then return end
+                -- Some menus keep the exploration proxy and reset its arm
+                -- without changing world state. Recover once after control
+                -- returns. A lost request in ordinary gameplay stays lost.
+                if cursor or (t.lastCursor and now-t.lastCursor<.5) then
+                    suspend()
+                    api.memory.reset()
+                elseif t.path and (transitioning or t.restore) then
+                    api.memory.recheck(t.indoor)
+                end
+                blends.lost=blends.lost+1
                 exit("correction lost")
             end
             return
@@ -2792,7 +4089,7 @@ return function(api)
     end
     local function switchConfig(o,h,b,v,indoor)
         if not (b.length>=.99 and b.length<=(indoor and 180.1 or 800.1)
-            and (math.abs(b.y)<.5 or (h.source=="third" and math.abs(b.y-offset())<.5))
+            and (math.abs(b.y)<.5 or (h.source=="third" and offset()~=0 and b.y/offset()>=0 and b.y/offset()<=1))
             and math.abs(b.x)<.5 and math.abs(b.z)<100
             and type(v.fov)=="number" and v.fov>=55 and v.fov<=95
             and v.back and v.rise and v.lateral and angle(v.yaw)) then return end
@@ -2976,7 +4273,7 @@ return function(api)
             local s=o.switch
             local shot,prepared
             if not near.atEye(v) and (not indoor or (type(v.fov)=="number" and math.abs(v.fov-80)<=1)) then
-                shot=capture(o,body,v,indoor,fresh)
+                shot=capture(o,body,v,indoor,fresh,nil,fresh and o.height and o.height.source=="third")
             end
             local h=o.height
             if h then
@@ -3074,15 +4371,28 @@ return function(api)
         if math.abs(v.fov-expected)>.5 then return end
         local shot=current
         if d.level==0 then
-            if indoor or d.delta<=0 or math.abs(body.length-100)>.01 then return end
-            if now-d.start<.055 then dial=d;return true end
+            -- In Game, leave the original stops native. At an endpoint
+            -- the next outward or inward movement can enter the extra range.
+            local beyond=api.controls.extended and
+                ((d.delta<0 and body.length<=(indoor and 120.01 or 100.01))
+                or (d.delta>0 and body.length>=(indoor and 179.99 or 799.99)))
+            if not beyond then
+                if indoor or d.delta<=0 or math.abs(body.length-100)>.01 then return end
+                if now-d.start<.055 then dial=d;return true end
+            end
         elseif o.native and o.native.system==o.sys and o.native.indoor==indoor
             and now-o.native.time<.4 then
             shot=o.native.shot
         end
         local target,wide=api.zoom.advance(shot,indoor,d.delta,d.level)
         if not target or target==shot then return end
-        local t={context=o,system=o.sys,indoor=indoor,started=now,shot=shot,anchor=shot,target=target,wide=wide}
+        -- The native camera may already be moving at the first custom
+        -- tick. Count from the previous stop, but never rewind the lens
+        -- to it before the blend starts.
+        if shot~=current and (current.length-shot.length)*d.delta>0
+            and (target.length-current.length)*d.delta>=0 then shot=current end
+        local t={context=o,system=o.sys,indoor=indoor,started=now,shot=shot,anchor=shot,target=target,wide=wide,
+                 pulseTime=target.tuned and d.start or nil}
         if not indoor then
             t.remaining=remainingWide(shot.length)
             trackWheel(t,d.delta)
@@ -3100,8 +4410,350 @@ return function(api)
         end
         return true
     end
+    local function remember(o,body,v,now,indoor,regular,from)
+        local corrected=owned and owned.correction and owned.confirmed and returning
+            and not returning.blend and not returning.target
+        local current,path,length
+        local quick=regular and api.memory.quick(indoor)
+        -- Some proxy cameras expose no collision flag. A much shorter
+        -- horizontal reach near level is a reason to defer, never a zoom.
+        local reach=from and math.min(from.length,body.length) or body.length
+        local obstructed=v.collision=="?" and type(v.pitch)=="number" and math.abs(v.pitch)<40
+            and v.back and v.back<reach*math.cos(math.rad(v.pitch))*.70
+        if (regular or corrected) and not dial and not near.atEye(v) and v.collision~="true"
+            and not obstructed and v.back and v.rise and (quick or now>=(o.ready or 0))
+            and (not owned or (owned.confirmed and owned.indoor==indoor)) then
+            current=capture(o,body,v,indoor,shoulder.wanted,from,quick and api.memory.party(indoor))
+        end
+        if quick and current and not (owned and owned.horizontal and owned.indoor~=indoor) then
+            length,path=api.memory.take(indoor,now,current)
+        else length=api.memory.observe(indoor,now,current,corrected) end
+        if not length then return end
+        -- Restore once through the same measured request path as a wheel
+        -- blend. Only the distance is from disk. Use this pawn's own pivot.
+        local target={length=length,fov=api.zoom.fov(length,indoor),
+                      x=current.x,y=current.y,z=current.z,actor=current.actor,tuned=true}
+        if owned then
+            exit("zoom")
+            if owned or blocked then return true end
+        end
+        o.native=nil
+        local remaining=not indoor and remainingWide(current.length) or nil
+        local start=current
+        -- A closed menu can expose a stock stop (120 instead of 90)
+        -- before the first tick. Restore on that first verified gameplay
+        -- sample. Keep the gradual handoff for a still-moving camera.
+        if path=="resume" and from and from.rideArm==length and not indoor then
+            -- The dismount already validated this measured frame. Put the
+            -- exact saved distance and shoulder on the new pawn together.
+            -- Never make a separate wheel stroke for the last fraction.
+            start=target
+            dismount.direct=dismount.direct+1
+        elseif path=="resume" and api.zoom.native(current,indoor) then
+            start=target
+            menuReturns=menuReturns+1
+        elseif path=="party" or math.abs(current.length-length)<.01 then
+            start=target
+        end
+        if path=="door" and from and math.abs(from.length-length)>.1 then
+            start={length=from.length,fov=from.fov,x=current.x,y=current.y,z=current.z,actor=current.actor}
+        end
+        returning={context=o,system=o.sys,indoor=indoor,started=now,shot=start,anchor=current,
+                   target=start~=target and target or nil,remaining=remaining,natural=true,
+                   wide=not indoor and length==800 and not api.controls.extended,restore=length,
+                   restoringRoom=indoor,path=path,entry=now,departure=path=="door" and from or nil}
+        zoom.saved,zoom.current,zoom.drift=start.length,nil,nil
+        if path=="party" and shoulder.wanted and angle(v.yaw) and not o.targetMiss then
+            -- A shoulder socket overrides all three axes. During a swap
+            -- use only the horizontal target and saved arm/FOV, so the
+            -- new character can finish changing height underneath.
+            local ok,cfg=pcall(function()
+                local c=horizontalConfig(o,v.yaw)
+                if not c then return end
+                local b=c.BoneOverrideConfig
+                b.bSpringArmLengthOverride,b.bCameraFOVOverride=true,true
+                b.SpringArmLength,b.CameraFOV=start.length,start.fov
+                c.BoneOverrideConfig=b
+                b=c.BoneOverrideConfig
+                if b.bSpringArmLengthOverride and b.bCameraFOVOverride and b.bTargetOffsetOverride
+                    and not b.bSocketOffsetOverride and not b.bActorOffsetOverride
+                    and math.abs(b.SpringArmLength-start.length)<.01 and math.abs(b.CameraFOV-start.fov)<.01 then
+                    return c
+                end
+            end)
+            if ok and cfg then
+                request(o,now,indoor,start,true,false,false,cfg)
+                if owned then
+                    owned.bridge=angle(v.yaw)
+                    handoff.swap=handoff.swap+1
+                end
+                return true
+            end
+        end
+        request(o,now,indoor,start,true)
+        return true
+    end
+    -- Survey 33 ground rides blended the 90 degree, Z -30 camera toward
+    -- a faster preset. At 99.1 degrees, 139.3 of a 200 unit extension
+    -- remained. Check the socket and the distance independently so that
+    -- acceleration can be the first acknowledgement of a new request.
+    local function movingArm(b,fov,arm)
+        if not arm or arm<=800 or fov<=90 or fov>105 or b.length<=800
+            or b.length>arm+1 or math.abs(b.x)>1 then return false end
+        local speed=(fov-90)/30
+        return math.abs(b.z+30+10*speed)<.25
+            and math.abs(b.length-mix(arm,800,speed))<2
+    end
+    -- Fade just the carried distance. The game's own wheel is already
+    -- moving the underlying arm during an inward roll. Near the upper
+    -- stop the trace measured 24 units/degree (737.6 at 87.4). Account
+    -- for speed only on the matching ground camera. The mount animation
+    -- itself can also lower the socket, without changing FOV.
+    local function rideStep(o,b,v,now,cursor)
+        local slide=o.rideBlend
+        if cursor or v.collision=="true" then slide.last=now;return end
+        if slide.ground==nil then
+            slide.ground=math.abs(b.z+30+math.max(0,v.fov-90)/3)<.25 and v.fov<=105
+        end
+        local u=smooth(slide,now,strokeDuration)
+        if u==0 then return end
+        local target=o.rideLimit
+        if slide.direction<0 then
+            local speed=slide.ground and (-30-b.z)/10 or 0
+            if speed<.01 or speed>.5 then speed=0 end
+            target=math.max(200,math.min(800,800+24*(v.fov-90-30*speed)/(1-speed)))
+        end
+        if u<1 then
+            o.rideArm=mix(slide.from,target,u)
+        elseif slide.direction<0 then
+            o.rideArm,o.rideBlend=nil,nil
+            mountZoom.inward=mountZoom.inward+1
+        else
+            o.rideArm,o.rideBlend,o.rideLimit=target,nil,nil
+            mountZoom.outward=mountZoom.outward+1
+        end
+    end
+    -- A single handle covers height, shoulder and carried distance.
+    -- Never write the native wheel, actor, rotation or FOV.
+    local function framing(o,b,v,now,cursor,room)
+        local riding=o.mode=="mount"
+        local r=owned
+        local n,side=api.controls.lift,offset()
+        if not api.controls.extended then o.rideArm,o.rideLimit,o.rideBlend=nil,nil,nil end
+        local sliding=riding and o.rideBlend
+        local arm=riding and o.rideArm or nil
+        -- Ground riding reached 99.1 degrees. The special flight camera
+        -- has a separate positive socket and a 115 degree preset.
+        local boost=riding and type(v.fov)=="number" and v.fov>=110
+        if o.lastLift~=n or o.lastSide~=side or o.lastBoost~=boost then
+            o.lastLift,o.lastSide,o.lastBoost=n,side,boost
+            o.frameFailed,o.frameProbe=nil,nil
+        end
+        if r and (not r.frame or r.context~=o or r.system~=o.sys or (r.socket and r.boost~=boost)) then
+            exit("framing changed")
+            return
+        end
+        if not r and o.frameFailed then o.rideBlend,o.rideArm=nil,nil;return end
+        if not r and side==0 and n==0 and not arm and not sliding then return end
+        local limit=(arm or (r and r.rideArm)) and 1001 or 801
+        if not b or not near.available() or call(o.sys,"IsValid")~=true or near.guard(o,v,cursor)
+            or not v.fov or v.fov<50 or v.fov>116 or (riding and (b.length<199 or b.length>limit)) then
+            if sliding then o.rideBlend,o.rideArm=nil,nil end
+            if r then exit("framing paused") end
+            return
+        end
+        if sliding then
+            rideStep(o,b,v,now,cursor)
+            arm=o.rideArm
+            if not r and not arm and side==0 and n==0 then return end
+        end
+        local replacing
+        local moving=riding and movingArm(b,v.fov,arm)
+        local armOK=not arm or math.abs(b.length-arm)<=1 or moving or
+            (r and r.confirmed and r.rideArm==arm and v.fov>90 and not boost
+            and b.length>800 and b.length>=800+.4*(arm-800) and b.length<=arm)
+        if r and arm and r.rideArm==arm and not cursor and not armOK then
+            r.armMiss=r.armMiss or now
+            if now-r.armMiss>.8 then
+                o.rideArm,arm=nil,nil
+                mountZoom.clamps=mountZoom.clamps+1
+            end
+        elseif r then r.armMiss=nil end
+        if r and (r.offset~=side or r.lift~=n or r.rideArm~=arm) then
+            if (side~=0 or arm) and v.collision~="true" and deferEdit(r,cursor) then return end
+            replacing=r
+            exit("framing changed")
+            if blocked or owned or (side==0 and n==0 and not arm) then return end
+            r=nil
+        end
+        if r then
+            r.deferred=nil
+            local origin=field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo")
+            local z=field(field(origin,"TargetOffset"),"Z")
+            -- In both ground runs the speed camera narrowed the side
+            -- offset as its FOV widened. Keep one handle through the blend,
+            -- including deceleration. A missing or reversed offset still fails.
+            local ratio=riding and side~=0 and b.y/side or 0
+            local scaled=riding and ratio>=.40 and ratio<=1.02 and math.abs(b.y-side)>=.5
+            local raised=r.applied==0 or type(z)=="number" and
+                (math.abs(z-n)<.1 or (scaled and math.abs(z-n*ratio)<.5)
+                or (moving and math.abs(z-n*(1-(v.fov-90)/30))<.5))
+            if (math.abs(b.y-side)<.5 or scaled) and raised then
+                if moving and not r.confirmed and not r.moving then
+                    mountZoom.moving=mountZoom.moving+1
+                    r.moving=true
+                end
+                r.confirmed,r.missed=armOK,nil
+                if scaled and not r.scaled then handoff.ride=handoff.ride+1 end
+                r.scaled=scaled
+                if riding then rideState=(scaled or moving) and "speed" or boost and "boost" or "riding" end
+                if n~=0 then liftState="applied" end
+                if side~=0 then shoulder.last="applied" end
+            elseif not cursor then
+                r.missed=r.missed or now
+                if now-r.missed>1.25 then
+                    o.frameFailed=true
+                    if riding then rideState="ignored" else liftState="ignored" end
+                    exit("framing ignored")
+                end
+            end
+            return
+        end
+        if cursor or v.collision=="true" or (math.abs(b.y)>.5 and not replacing) then return end
+        local ok,cfg,socket
+        if side==0 then ok,cfg=pcall(targetOnly)
+        else
+            -- An absolute length on an additive config would add 1000
+            -- to the native arm. Use only a verified absolute socket here.
+            if not arm then ok,cfg=pcall(lateralConfig) end
+            if not ok or not cfg then
+                -- Only borrow a stable native X/Z. Never freeze part of a
+                -- mount transition or use an on-foot socket on a rider.
+                local p=o.frameProbe
+                o.frameProbe={x=b.x,z=b.z,fov=v.fov}
+                local same=replacing and (replacing.confirmed or sliding) and replacing.socket and replacing.boost==boost
+                if same or moving then p=o.frameProbe end
+                if not p or math.abs(b.x)>1 or math.abs(b.z)>120 or math.abs(p.x-b.x)>.05
+                    or math.abs(p.z-b.z)>.05 or math.abs(p.fov-v.fov)>.25
+                    or (boost and (math.abs(v.fov-115)>.25 or math.abs(b.z-20)>.6))
+                    or (not boost and b.z>=0 and b.z<19) then return end
+                socket=same and replacing.socket or {x=b.x,z=moving and -30 or b.z}
+                ok,cfg=pcall(config,true,socket,true,side)
+            end
+        end
+        if not ok or not cfg then
+            o.frameFailed=true
+            if riding then rideState="unavailable" else liftState="unavailable" end
+            return
+        end
+        if riding then rideState="checking" end
+        request(o,now,room,nil,false,false,true,cfg)
+        if owned then
+            owned.frame,owned.socket,owned.boost=true,socket,boost
+            owned.horizontal,owned.additive=nil,nil
+        end
+    end
+    -- The horse animation blends the old socket into the new one for up
+    -- to two seconds. Supply the incoming side through the neutral target
+    -- and let the game interpolate height, FOV and position. Only a
+    -- confirmed extended outdoor distance can cross the usual 800 cap.
+    -- Never carry the outgoing pawn's handle, camera or socket.
+    local function saddle(o,b,v,now,cursor)
+        local h,r=o.saddle,owned
+        local riding=o.mode=="mount"
+        local age=now-h.start
+        local side,yaw=offset(),angle(v.yaw)
+        if not api.controls.extended then o.rideArm=nil end
+        local function finish(reason)
+            o.saddle=nil
+            if not riding then
+                if reason=="ride settled" and r and r.rideArm then
+                    -- capture() matches the exact sample being released.
+                    -- Keep the requested stop separate from the measurement.
+                    o.rideReturn={length=b.length,rideArm=r.rideArm}
+                end
+                o.rideArm=nil
+            end
+            if r and r.transit then exit(reason) end
+            return blocked or owned~=nil
+        end
+        if not b and not r and age<.3 then return true end
+        if not b or not yaw or not v.lateral or not v.back or not v.rise or near.atEye(v)
+            or not near.available() or near.guard(o,v,cursor) or call(o.sys,"IsValid")~=true
+            or (not riding and call(o.sys,"IsIndoorCameraActive")~=false)
+            or (side==0 and not o.rideArm) or dial or v.collision=="true" or type(v.fov)~="number" or v.fov<50 or v.fov>105
+            or b.length<79 or b.length>1001 or math.abs(b.x)>1 or math.abs(b.z)>=100
+            or (math.abs(b.y)>.5 and (side==0 or b.y/side<0 or b.y/side>1.03)) then
+            return finish("ride interrupted")
+        end
+        if not r then
+            if cursor or age>.35 then return finish("ride unavailable") end
+            local ok,cfg=pcall(side==0 and targetOnly or horizontalConfig,o,yaw)
+            if not ok or not cfg then
+                if math.abs(b.y)>.5 and age<.25 then return true end
+                return finish("ride target busy")
+            end
+            local arm=o.rideArm
+            request(o,now,false,nil,false,false,true,cfg)
+            if not owned and not blocked and arm and not o.rideArm and side~=0 then
+                -- A rejected arm never costs a frame of shoulder tracking.
+                -- Rebuild a clean target rather than reusing a partial config.
+                ok,cfg=pcall(horizontalConfig,o,yaw)
+                if ok and cfg then request(o,now,false,nil,false,false,true,cfg) end
+            end
+            if not owned then return finish("ride unavailable") end
+            owned.transit,owned.additive=true,nil
+            h.yaw=yaw
+            if riding then handoff.mount=handoff.mount+1 else handoff.dismount=handoff.dismount+1 end
+            return true
+        end
+        if not r.transit or r.system~=o.sys or r.context~=o then return finish("ride changed") end
+        if age>2.65 or (side~=0 and math.abs(angle(yaw-h.yaw))>18) or r.rideArm~=o.rideArm then
+            if age>2.65 and h.waited then dismount.expired=dismount.expired+1 end
+            return finish("ride ended")
+        end
+        if cursor then h.since=nil;return true end
+        local p=h.prev
+        h.prev={x=b.x,z=b.z,fov=v.fov,length=b.length}
+        local lo,hi=api.zoom.bounds(false)
+        if riding then lo,hi=200,o.rideArm or 800 end
+        local moving=riding and movingArm(b,v.fov,o.rideArm)
+        -- During a moving dismount the speed camera can briefly plateau
+        -- at 984/92.4 before returning to 1000/90. Frame-to-frame stability
+        -- alone would release both the arm and shoulder at that plateau.
+        -- Wait within the existing deadline, on this outgoing request only.
+        if not riding and r.rideArm then
+            if math.abs(b.length-r.rideArm)>.25 or math.abs(v.fov-api.zoom.fov(r.rideArm,false))>.05 then
+                if not h.waited then dismount.waits=dismount.waits+1;h.waited=true end
+                h.since=nil
+                return true
+            end
+        end
+        if not p or math.abs(b.y)>.25 or b.length<lo-.1 or b.length>hi+.1 or math.abs(p.x-b.x)>.05
+            or (not moving and (math.abs(p.length-b.length)>.1 or math.abs(p.fov-v.fov)>.25
+            or math.abs(p.z-b.z)>.05)) then h.since=nil;return true end
+        h.since=h.since or now
+        if age<.32 or now-h.since<.08 then return true end
+        if finish("ride settled") then return true end
+        -- Replace in this sample, using this pawn's own settled socket
+        -- or a pending on-foot zoom. The two handles never overlap.
+        if riding then
+            o.lastLift,o.lastSide,o.lastBoost=api.controls.lift,side,false
+            o.frameProbe=h.prev
+        end
+        handoff.settled=handoff.settled+1
+        return false
+    end
     local function sample(o,body,v,now,cursor)
+        o.releasedLift,o.rideReturn=nil,nil
         if blocked or (owned and owned.stopping) then return end
+        if o.saddle and saddle(o,body,v,now,cursor) then return end
+        if o.mode~="mount" then rideState="idle" end
+        if o.mode=="mount" then
+            dial=nil
+            if pending or door or returning then exit("riding");return end
+            return framing(o,body,v,now,cursor,false)
+        end
         local passive=not pending and not owned and not returning and not door
         local check=o.checkWide
         if check then
@@ -3139,9 +4791,14 @@ return function(api)
             end
         end
         local custom=api.controls.level~=0 and o.mode=="foot"
+        if passive and o.mode=="foot" and field(o.cam,"bDialogueCameraActive") then
+            api.memory.pause()
+        end
         if not regular or cursor or not custom then o.native=nil end
         if not regular or cursor or o.mode~="foot" then dial=nil end
-        if passive and (not shoulder.wanted or o.mode~="foot" or cursor) and not dial and not custom then return end
+        local memory=o.mode=="foot" and not cursor and api.memory.active(now,body,v)
+        if o.party and (cursor or dial or not passive) then o.party=nil end
+        if passive and not o.party and ((not shoulder.wanted and api.controls.lift==0) or o.mode~="foot" or cursor) and not dial and not custom and not memory then return end
         if pending and cursor then return end
         local r=owned
         local ref=pending or (passive and o) or (r or returning or door).context
@@ -3157,19 +4814,40 @@ return function(api)
             if type(indoor)~="boolean" then rejected="indoor binding"
             else
                 area=indoor and "indoor" or "outdoor"
+                api.memory.visit(indoor,now)
+                -- Pure vertical framing owns no arm or room-specific socket.
+                -- A door must still be able to consume the new zoom memory.
+                if r and r.frame then r.indoor=indoor end
                 if (r or returning) and not (r and r.side) and (r or returning).indoor~=indoor then
-                    if r and r.confirmed and not r.correction and not r.side and not r.notch then
+                    if r and r.correction and r.confirmed and not cursor and not shoulder.wanted
+                        and api.memory.quick(indoor) and v.collision~="true" and not near.atEye(v) then
+                        local from=r.shot
+                        exit(area)
+                        if owned or blocked then return end
+                        -- Re-read the released native arm instead of using
+                        -- a previous-room socket or a transient camera FOV.
+                        local origin=field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo")
+                        local z=field(origin,"SocketOffset")
+                        local n,x,y,h=field(origin,"SpringArmLength"),field(z,"X"),field(z,"Y"),field(z,"Z")
+                        if type(n)=="number" and type(x)=="number" and type(y)=="number" and type(h)=="number"
+                            and v.back and v.rise and type(v.fov)=="number" and v.fov>=55 and v.fov<=95 then
+                            local native={length=n,x=x,y=y,z=h}
+                            remember(o,native,v,now,indoor,true,from)
+                        end
+                        return
+                    elseif r and r.confirmed and not r.correction and not r.side and not r.notch then
                         -- Both areas accept VELOCITY_EXPLORE. If the same eye
                         -- is still live, keep its handle and visibility ledger.
                         r.shots=r.shots or {}
                         r.shots[r.indoor]=r.shot
-                        if not near.atEye(v) then return waitForRoom(r,indoor,now) end
+                        local reach=r.leanX and math.sqrt(r.leanX^2+r.leanY^2)
+                        if not near.atEye(v,reach and reach>16,reach) then return waitForRoom(r,indoor,now) end
                         r.indoor,r.shot,r.carried=indoor,r.shots[indoor],false
                         r.crossed=now
                         crossing.kept,crossing.last=crossing.kept+1,area
                         look.limits=area
                         status("On",indoor and "First person   /   Indoors" or "First person   /   Outdoors","doorway")
-                    elseif r and r.correction and shoulder.wanted and r.offset>0 and not cursor
+                    elseif r and r.correction and shoulder.wanted and r.offset~=0 and not cursor
                         and v.collision~="true" and math.abs(body.x)<=.5 and math.abs(body.z)<100 then
                         -- Drop the previous area's corrected arm and FOV at
                         -- the boundary. Carry only the shoulder into the room.
@@ -3185,6 +4863,9 @@ return function(api)
             end
         end
         if rejected then
+            o.party=nil
+            if not (rejected=="special camera" and call(o.pawn,"IsAiming")==true) then suspend() end
+            api.memory.reset()
             prior=nil
             dial,o.native=nil,nil
             if passive then return end
@@ -3192,6 +4873,36 @@ return function(api)
             return unavailable(rejected)
         end
         if door then return resumeRoom(o,body,v,now,cursor,indoor) end
+        if o.party then
+            local intent=o.party
+            if indoor~=intent.room or v.collision=="true" or not v.back or not v.rise
+                or type(v.fov)~="number" or v.fov<55 or v.fov>95 then o.party=nil
+            elseif not near.hasRig(o.pawn,true) then return
+            else
+                o.party=nil
+                local shot=capture(o,body,v,indoor)
+                -- A seamless doorway inside first person may not have
+                -- exposed a third-person arm on this side of the door.
+                local length=intent.length or api.memory.preferred(indoor) or (shot and shot.length)
+                local lo,hi=api.zoom.bounds(indoor)
+                if (not length or (length>=lo and length<=hi)) and math.abs(body.z)<100 and math.abs(body.x)<.5 then
+                    -- Measure a fresh eye from this rig. Use only its own
+                    -- pivot on exit, even if the previous lens is still at 1.
+                    if length then
+                        shot=shot or {x=body.x,y=0,z=body.z}
+                        shot.length,shot.fov,shot.tuned=length,api.zoom.fov(length,indoor),true
+                    end
+                    before,after=reading(body,v),nil
+                    request(o,now,indoor,shot,false,shot and {remaining=intent.remaining})
+                    if owned then
+                        owned.party,owned.restorePreview=true,intent.preview
+                        api.memory.enterEye(indoor)
+                    end
+                    return
+                end
+            end
+        end
+        if memory and (regular or (r and r.correction)) and remember(o,body,v,now,indoor,regular,o.rideReturn) then return end
         if regular then
             if dial and adjust(o,body,v,now,cursor,indoor) then return end
             if custom and not cursor and v.collision~="true" then
@@ -3201,6 +4912,31 @@ return function(api)
                     o.native={system=o.sys,time=now,indoor=indoor,shot=shot}
                 else o.native=nil end
             else o.native=nil end
+            if (r and r.frame) or (not shoulder.wanted and not r) then
+                return framing(o,body,v,now,cursor,indoor)
+            end
+            if r and (r.lift~=api.controls.lift or (shoulder.wanted and r.offset~=offset())) then
+                if shoulder.wanted and v.collision~="true" and deferEdit(r,cursor) then return end
+                exit("framing changed")
+                if owned or blocked or cursor or v.collision=="true" then return end
+                if shoulder.wanted and r.confirmed and r.indoor==indoor then
+                    local shot=r.shot
+                    -- A party change can leave the side on a world target
+                    -- until the next turn. Use only this pawn's verified Z.
+                    if r.horizontal and r.height and r.height.native
+                        and math.abs(r.height.native-body.z)<.1 then
+                        shot=capture(o,body,v,indoor)
+                        if shot then o.height=nil end
+                    elseif r.additive then
+                        local ok,cfg=pcall(lateralConfig)
+                        if ok and cfg then return request(o,now,indoor,nil,false,false,true,cfg) end
+                    end
+                    if shot then return request(o,now,indoor,{x=shot.x,z=shot.z},false,false,true) end
+                end
+                if not shoulder.wanted then return framing(o,body,v,now,cursor,indoor) end
+                return
+            end
+            if r then r.deferred=nil end
             if r or shoulder.wanted then return sideView(o,body,v,now,cursor,indoor) end
             return
         end
@@ -3224,16 +4960,18 @@ return function(api)
             return request(o,now,indoor,shot,false,carry)
         end
         r.now=now
+        local reach=r.confirmed and r.leanX and math.sqrt(r.leanX^2+r.leanY^2)
+        local front=reach and reach>16
         if r.wideExit then
-            if cursor or not near.atEye(v) then return back("wheel",now) end
+            if cursor or not near.atEye(v,front,reach) then return back("wheel",now) end
             return shoulderReturn(o,r,now,indoor,"wheel")
         end
-        if r.menuExit and not cursor and near.atEye(v) then
+        if r.menuExit and not cursor and near.atEye(v,front,reach) then
             if v.collision=="true" then return exit("collision") end
             return shoulderReturn(o,r,now,indoor,"menu")
         end
         if not r.confirmed then after=reading(body,v) end
-        if not near.atEye(v) or (cursor and not r.confirmed) then
+        if not near.atEye(v,front,reach) or (cursor and not r.confirmed) then
             if r.confirmed then
                 if r.notch then return back("wheel",now) end
                 if r.crossed and now-r.crossed<=.65 then return waitForRoom(r,indoor,now) end
@@ -3254,7 +4992,7 @@ return function(api)
             end
             return
         end
-        local speed=near.sample(o,cursor)
+        local speed=near.sample(o,cursor,now,v)
         if speed and speed>3 and near.active() then
             moving=moving+1
             largest=math.max(largest,math.abs(v.back))
@@ -3265,11 +5003,18 @@ return function(api)
             local rot=call(o.pc,"GetControlRotation")
             turn(look.control,field(rot,"Yaw"),field(rot,"Pitch"))
         end
+        if r.confirmed and not r.notch and not r.menuExit and
+            (not cursor or (api.body.forward() and r.leanX and reach>=29)) then
+            lean(o,r,v,now)
+        end
         if not r.confirmed then
             r.confirmed=true
             confirmed=confirmed+1
             if indoor then roomEyes=roomEyes+1 end
-            if r.reentry then
+            if r.party then
+                party.confirmed=party.confirmed+1
+                if r.restorePreview then api.body.toggle(true) end
+            elseif r.reentry then
                 crossing.resumed,crossing.last=crossing.resumed+1,"resumed"
                 if r.restorePreview then api.body.toggle(true) end
             end
@@ -3279,10 +5024,13 @@ return function(api)
     local function wheel(direction,now,source,count,regular)
         if direction and count==0 then return end
         if direction then wideStats.pulses=wideStats.pulses+1 end
+        if direction and not blocked and (regular or (owned and owned.correction and not owned.stopping)) then
+            api.memory.turn(now)
+        end
         if regular and direction and not blocked and not returning and not pending and not door
             and (not owned or (owned.side and not owned.stopping)) then
             local level=api.controls.level
-            if level~=0 or direction=="out" then
+            if level~=0 or direction=="out" or api.controls.extended then
                 dial=dial or {start=now,delta=0,level=level}
                 dial.delta=math.max(-12,math.min(12,dial.delta+(direction=="out" and 1 or -1)*(count or 1)))
             else dial=nil end
@@ -3300,6 +5048,7 @@ return function(api)
                 if owned then
                     local delta=(direction=="in" and -1 or 1)*(count or 1)
                     local t=returning
+                    t.restore,t.path,t.native,t.departure=nil,nil,nil,nil
                     if not t.indoor then trackWheel(t,delta) end
                     -- Clamp each pulse at the requested destination before
                     -- accepting the next one. Excess steps at either limit
@@ -3307,6 +5056,7 @@ return function(api)
                     if t.target~=false then
                         local target,wide=api.zoom.advance(t.target or t.shot,t.indoor,delta,api.controls.level)
                         t.target,t.wide=target or false,wide
+                        t.pulseTime=target and target.tuned and now or nil
                     end
                 else exit("next scroll") end
             end
@@ -3320,8 +5070,8 @@ return function(api)
             -- A carried correction can still have outstanding native travel.
             -- Keep that hold rather than exposing the underlying zoom.
             local shot=owned.shot
-            if shoulder.wanted and owned.confirmed and not owned.indoor
-                and shot and math.abs(shot.length-800)<.01 and math.abs(shot.fov-90)<.1
+            if owned.confirmed and shot and (owned.carried or
+                (shoulder.wanted and not owned.indoor and math.abs(shot.length-800)<.01 and math.abs(shot.fov-90)<.1))
                 and (direction or regular~=false) and not (owned.carried and direction=="in") then
                 owned.wideExit=true
                 return
@@ -3335,21 +5085,92 @@ return function(api)
             return true
         end
     end
+    local function flipShoulder()
+        shoulder.wanted=not shoulder.wanted
+        shoulder.last=shoulder.wanted and "selected" or "centered"
+    end
+    local function rangeChanged()
+        api.memory.restrict()
+        if api.controls.extended or blocked then return end
+        local function trim(shot,room)
+            if not shot then return end
+            local lo,hi=api.zoom.bounds(room)
+            local n=math.min(hi,math.max(lo,shot.length))
+            if n==shot.length then return shot end
+            return {length=n,fov=api.zoom.fov(n,room),x=shot.x,y=shot.y,z=shot.z,actor=shot.actor,tuned=true}
+        end
+        local t=returning
+        if t and owned and owned.correction then
+            local goal=t.target or t.shot
+            local limited=trim(goal,t.indoor)
+            if limited~=goal then
+                t.target,t.wide,t.restore=limited,false,nil
+                t.blend=nil
+            end
+        elseif owned and not owned.side then
+            owned.shot=trim(owned.shot,owned.indoor)
+            if owned.shots then
+                owned.shots[false]=trim(owned.shots[false],false)
+                owned.shots[true]=trim(owned.shots[true],true)
+            end
+        end
+    end
     return {
         toggle=toggle,sample=sample,exit=exit,wheel=wheel,
-        flipShoulder=function()
-            shoulder.wanted=not shoulder.wanted
-            shoulder.last=shoulder.wanted and "selected" or "centered"
+        liftHint=function()
+            if near.active() then return "Third person only" end
+            if api.controls.lift~=0 and (liftState=="unavailable" or liftState=="ignored" or liftState=="height unavailable") then
+                return "Height unavailable on this camera"
+            end
+            return "Click the number to reset"
+        end,
+        framing=function()
+            return api.controls.lift,owned and owned.applied or 0,
+                owned and owned.frame and owned.context.mode=="mount" and owned.confirmed and owned.offset or 0,
+                owned and owned.scaled,owned and owned.bridge,owned and owned.waited and not owned.leanX,
+                owned and owned.transit,owned and owned.deferred,owned and owned.rideArm,
+                owned and owned.context.rideBlend and owned.context.rideBlend.direction or 0,
+                owned and owned.transit and owned.context.saddle and owned.context.saddle.waited
+        end,
+        framingReport=function()
+            local n,applied,ride=api.mode.framing()
+            return ("camera height=%d requested=%d state=%s mounted side=%d ride=%s shoulder width=%d"):format(
+                n,applied,n==0 and "default" or liftState,ride,rideState,api.controls.width)
+        end,
+        handoffs=function()
+            return ("handoffs=height %d speed %d eye waits %d early swaps %d mount %d dismount %d settled %d deferred %d"):format(
+                handoff.lift,handoff.ride,handoff.eye,handoff.swap,handoff.mount,handoff.dismount,
+                handoff.settled,handoff.deferred)..
+                ("\nmounted zoom=moving %d clamps %d eased in %d out %d"):format(
+                    mountZoom.moving,mountZoom.clamps,mountZoom.inward,mountZoom.outward)..
+                ("\ndismount zoom=waits %d direct %d expired %d"):format(
+                    dismount.waits,dismount.direct,dismount.expired)
+        end,
+        partyIntent=function()
+            local r=owned
+            if not r or r.stopping or not r.confirmed or r.side or r.correction or r.menuExit
+                or r.notch or r.wideExit or blocked or not near.active() then return end
+            party.attempts=party.attempts+1
+            return {room=r.indoor,preview=api.body.shown(),length=r.shot and r.shot.length,
+                    remaining=r.carried and r.carried.remaining}
+        end,
+        flipShoulder=flipShoulder,rangeChanged=rangeChanged,
+        shortcut=function()
+            if not (blocked or pending or door) and (not owned or
+                (not owned.stopping and (owned.side or owned.correction))) then flipShoulder() end
         end,
         shoulder=function()
             if not shoulder.wanted then
                 if shoulder.last~="centered" then return "Off","Shoulder view unavailable" end
-                return "Off","Right shoulder on foot"
+                return "Off","On foot and mounted"
+            end
+            if not owned and (rideState=="ignored" or rideState=="unavailable") then
+                return "On","Waiting for riding camera"
             end
             if owned and not owned.stopping and owned.offset~=0 then
                 return "On","Switch off to center"
             end
-            return "On","For third person on foot"
+            return "On","Third person on foot and mounted"
         end,
         sideReport=function()
             return ("shoulder=%s offset=%.1f starts=%d released=%d last=%s"):format(
@@ -3357,8 +5178,24 @@ return function(api)
                 shoulder.starts,shoulder.stops,shoulder.last)
         end,
         needsShoulder=function() return shoulder.wanted and not (owned or pending or blocked or returning or door) end,
+        canTransfer=function(o)
+            if not (owned and owned.context==o and owned.confirmed
+                and (owned.side or owned.correction) and owned.offset==offset()
+                and not (owned.stopping or blocked or pending or door or near.active())) then return end
+            local arm
+            if api.controls.extended then
+                if o.mode=="foot" and owned.correction and owned.indoor==false and returning
+                    and not returning.target and not returning.blend and owned.shot then
+                    arm=owned.shot.length
+                elseif o.mode=="mount" and owned.frame and owned.rideArm==api.memory.preferred(false) then
+                    arm=owned.rideArm
+                end
+            end
+            if not arm or arm<=800 or arm>1000 then arm=nil end
+            if shoulder.wanted or arm then return {ride=true,arm=arm} end
+        end,
         targetActive=function(o)
-            return owned and owned.horizontal and owned.context==o and not owned.stopping
+            return owned and (owned.horizontal or owned.transit) and owned.context==o and not owned.stopping
         end,
         beginSwitch=function(o,now,source)
             lastHeight={count=lastHeight.count+1,start=now,stage="pending",source=source}
@@ -3388,8 +5225,8 @@ return function(api)
                 sideStats.wheel,sideStats.held,sideStats.fresh,sideStats.delay)
         end,
         blends=function()
-            return ("camera blends=zoom %d shoulder %d updates %d manual restores %d"):format(
-                blends.wheel,blends.shoulder,blends.frames,blends.manual)
+            return ("camera blends=zoom %d shoulder %d updates %d manual restores %d speed carried %d delayed FOV %d lost %d native doors %d direct returns %d"):format(
+                blends.wheel,blends.shoulder,blends.frames,blends.manual,carriedSpeed,blends.lag,blends.lost,nativeDoors,menuReturns)
         end,
         continuity=function()
             return ("wide return=confirmed %d released %d pivot %s native %s shoulder kept %d repairs %d"):format(
@@ -3412,7 +5249,10 @@ return function(api)
             return ("zoom tuning=close %d custom %d shoulder returns %d"):format(
                 tuning.close,tuning.custom,tuning.shoulder)
         end,
-        pending=function() return pending~=nil or dial~=nil or (owned and (owned.menuExit or owned.wideExit)) end,
+        pending=function()
+            return pending~=nil or dial~=nil or (owned and (owned.menuExit or owned.wideExit
+                or (owned.confirmed and returning and returning.target and not returning.blend)))
+        end,
         wheelFallback=function()
             -- A shoulder-only request leaves zoom entirely with the game.
             -- Don't carry a native tick into an eye request or a release.
@@ -3427,10 +5267,14 @@ return function(api)
         -- Check the first few frames of the transition without waiting for
         -- the regular survey poll. Return to the stable eye rate immediately.
         interval=function(now)
+            if owned and owned.frame and owned.context.rideBlend and owned.context.collision~="true" then return .004 end
             if returning and not owned then return .015 end
+            if owned and owned.leanUntil and now<owned.leanUntil then return .004 end
+            if owned and owned.confirmed and api.body.forward() then return .012 end
             if owned and returning and (returning.blend or returning.target~=nil) then
-                if returning.blend and returning.blend.wide and not returning.indoor then return .015 end
-                return .032
+                -- Follow high refresh rates for tuned wheel rolls only.
+                -- Native handoffs retain their existing request budget.
+                return returning.blend and returning.blend.strokes and .004 or .006
             end
             if owned and (not owned.confirmed or owned.context.switch) and now-owned.started<.15 then return 0 end
             return .04
@@ -3439,6 +5283,12 @@ return function(api)
             local function num(v) return v and ("%.3f"):format(v) or "-" end
             return ("zoom return=%s saved=%s measured=%s drift=%s fixes=%d released=%d steps=%d"):format(
                 zoom.state,num(zoom.saved),num(zoom.current),num(zoom.drift),zoom.fixes,zoom.released,zoom.steps)
+        end,
+        placement=function()
+            return ("eye placement=%s height %.2f forward %.1f updates %d stops %d support %s max shift %.2f basis %s party %d/%d"):format(
+                eyeSource,eyeHeight,owned and owned.leanX and math.sqrt(owned.leanX^2+owned.leanY^2) or 0,
+                nudges,retired,owned and owned.noLean and "unavailable" or owned and owned.leanX and "target" or "idle",maxShift,basis,
+                party.confirmed,party.attempts)
         end,
         area=function()
             return ("eye area=%s indoor requests=%d confirmed=%d"):format(area,roomStarts,roomEyes)

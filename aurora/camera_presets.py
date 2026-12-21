@@ -47,7 +47,7 @@ def u(data, i, size=4, order='little'):
 def chunks(toc, cas, refresh=False):
     # This V7 IoStore has no compression or partitions. The TOC has one
     # 33-byte metadata record per chunk with a 20-byte content digest.
-    check(len(toc) == 5419 and len(cas) == 6970151 and toc[16] == 7
+    check(len(toc) == 5419 and len(cas) in (6970151, 6970263) and toc[16] == 7
           and struct.unpack_from('<6I', toc, 20) == (144, 31, 129, 12, 0, 32)
           and u(toc, 44) == 65536 and u(toc, 80) == 8, 'Unexpected container')
     pos = 0
@@ -55,6 +55,9 @@ def chunks(toc, cas, refresh=False):
         entry = 144 + 31*12 + i*10
         start = u(toc, entry, 5, 'big')
         size = u(toc, entry+5, 5, 'big')
+        if i in (3, 9):
+            growth = 56 if len(cas) == 6970263 else 0
+            check(size == {3: 172224, 9: 172246}[i] + growth, 'Unexpected vehicle package')
         check(start % 65536 == 0 and size > 0, 'Invalid chunk')
         for cursor in range(0, size, 65536):
             block = 144 + 31*22 + (start+cursor)//65536*12
@@ -375,11 +378,88 @@ def indoors(old):
     return {TOC: bytes(toc), CAS: bytes(data)}
 
 
+def exploration(old):
+    """Disable the native close-zoom takeover in these two presets only."""
+    data, toc = bytearray(old[CAS]), bytearray(old[TOC])
+    changed = set()
+    for asset in assets(old[TOC], old[CAS]):
+        if asset.label.endswith(('VehicleHorse', 'VehicleRaceHorse')):
+            continue
+        states = asset.states((FOOT[0], INDOOR))
+        for key in (FOOT[0], INDOOR):
+            entry = asset.fields(states[key]['ObserveCfg'])['bObserveEnabled']
+            check(data[entry.start-1] == 16, 'Unexpected Observe flag')
+            boolean(data, entry, False)
+            changed.add((asset.label, key))
+    check(len(changed) == 46, 'Incomplete Observe coverage')
+    list(chunks(toc, data, refresh=True))
+    return {TOC: bytes(toc), CAS: bytes(data)}
+
+
+def mount_routes(old):
+    # Both horse packages lack the exploration enum. Copy its serialized
+    # name and hash from the same container. Keep all existing name indices,
+    # virtual block boundaries and cooked source offsets. Only two route
+    # fields change per export. Photo mode and strafe stay game-controlled.
+    toc, cas = bytearray(old[TOC]), old[CAS]
+    name = 'EModifyCameraStateAvailableEPID::VELOCITY_EXPLORE'
+    entries = list(chunks(toc,cas))
+    source = Asset(cas,*entries[0][1:])
+    i = source.names.index(name)
+    name_hash = cas[108+8*i:116+8*i]
+    result = bytearray()
+    for index,start,size in entries:
+        pkg = bytearray(cas[start:start+size])
+        if index in (3,9):
+            asset = Asset(cas,start,size)
+            count,total = struct.unpack_from('<II',pkg,92)
+            check(count==247 and asset.label.endswith(('VehicleHorse','VehicleRaceHorse'))
+                    and name not in asset.names and pkg[100:108]==cas[100:108], 'Vehicle names')
+            states = asset.states()
+            for key in (HORSE[0],HORSE[2]):
+                ep=asset.fields(states[key]['StateModifyCfg'])['EPType']
+                check(ep.types[1]=='EModifyCameraStateAvailableEPID' and ep.end-ep.start==8
+                        and asset.name(ep.start)=='EModifyCameraStateAvailableEPID::ECS_NONE','Vehicle route')
+                struct.pack_into('<Q',pkg,ep.start-start,count)
+            hashes=108+8*count
+            strings=hashes+2*count
+            end=strings+total
+            check(pkg[end:end+23]==bytes([7])+bytes(22) and u(pkg,24)==end+23,'Bulk map alignment')
+            # 8 byte hash + 2 byte header + 49 ANSI bytes. Alignment
+            # padding shrinks from seven to four. Bulk data map stays empty.
+            pkg=(pkg[:hashes]+name_hash+pkg[hashes:strings]+struct.pack('>H',len(name))+
+                 pkg[strings:end]+name.encode('ascii')+bytes([4])+bytes(19)+pkg[end+23:])
+            check(len(pkg)==size+56,'Vehicle header size')
+            struct.pack_into('<II',pkg,92,count+1,total+len(name))
+            for off in (4,24,28,32,36,40,44,48):
+                struct.pack_into('<I',pkg,off,u(pkg,off)+56)
+        # Rebase physical offsets and final short block sizes. The
+        # uncompressed packages still occupy the same logical blocks.
+        entry=144+31*12+index*10
+        block0=u(toc,entry,5,'big')//65536
+        check((len(pkg)-1)//65536==(size-1)//65536,'Block count')
+        toc[entry+5:entry+10]=len(pkg).to_bytes(5,'big')
+        for cursor in range(0,len(pkg),65536):
+            block=144+31*22+(block0+cursor//65536)*12
+            length=min(65536,len(pkg)-cursor)
+            toc[block:block+12]=((len(result)+cursor).to_bytes(5,'little')+
+                                  length.to_bytes(3,'little')+length.to_bytes(4,'little'))
+        result.extend(pkg)
+    list(chunks(toc,result,refresh=True))
+    return {TOC:bytes(toc),CAS:bytes(result)}
+
+
 def presets(centered):
     result = indoors(close_up(walking(mounted(published(), centered))))
     for name, digest in (
         (TOC, 'f7b4dae6771fe51a52a4a7d953eb607bf99df357a5574d45ecf9acc59a5088fd'),
         (CAS, 'cc7e499e8d0d6449aac71a191bd10b70da0b23911bf5bff1787127270aba3131'),
+    ):
+        check(sha256(result[name]).hexdigest() == digest, 'Unexpected base camera data ' + name)
+    result = mount_routes(exploration(result))
+    for name, digest in (
+        (TOC, 'b2bbfd3284b287d3db270e7fb38e26740771e5da2afb63ea662820c1e91d4936'),
+        (CAS, '6781c0c559ee4003305fd1bd12c6cdebe8c25b3b0697acf53245a03348fa8b6b'),
     ):
         check(sha256(result[name]).hexdigest() == digest, 'Unexpected camera data ' + name)
     return result
