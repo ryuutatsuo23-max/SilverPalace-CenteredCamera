@@ -15,8 +15,8 @@ from camera_presets import CAS, STEM, TOC, check, presets
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 OUT = ROOT / 'build'
-CENTERED = OUT / 'SilverPalace-CensorRemover-Centered-Unlocked-Angles-Aurora-v0.3.3.zip'
-VERSION = '6.18.0'
+CENTERED = OUT / 'SilverPalace-CensorRemover-Centered-Unlocked-Angles-Aurora-v0.3.4.zip'
+VERSION = '6.19.0'
 ZIP = OUT / f'SilverPalace-CameraPlus-Aurora-v{VERSION}.zip'
 PAK = STEM + '.pak'
 MOUNT = 'SilverPalace/Content/ScriptBytecode/PC/'
@@ -35,6 +35,10 @@ def with_camera(driver, camera):
     # The measured lens distance includes the pivot and can exceed the
     # spring arm at extended zoom. Keep the original cap in other modes.
     check(driver.endswith(b'\nreturn Nav\n'), 'Unexpected module return')
+    # Use the same dither lifecycle with Camera+'s integrated seat detection.
+    begin, end = b'-- BEGIN STANDALONE SEAT', b'-- END STANDALONE SEAT\n'
+    check(driver.count(begin) == driver.count(end) == 1, 'Unexpected seat driver')
+    driver = driver[:driver.index(begin)] + b'local seatGate, seatSolid\n' + driver.split(end)[1]
     source = driver.removesuffix(b'return Nav\n')
     origin = b'local origin = {}'
     limit = b'        if distance2(center, eye) > 1000^2 then return end'
@@ -60,7 +64,7 @@ def build(repak, check_only):
     safe(OUT)
     source = safe(CENTERED).read_bytes()
     check(sha256(source).hexdigest() ==
-          '00a1f4f7576d0c84da5bf97408533c728d073315e6c657f262b46fca6110e1e3', 'Unknown base ZIP')
+          'efa6cbfcdf06e38559bd73b33178c13d207be5a019febdc82e93afc6b06054e1', 'Unknown base ZIP')
     with ZipFile(BytesIO(source)) as archive:
         original = {k: archive.read(k) for k in archive.namelist()}
     camera = presets(original)
@@ -110,10 +114,12 @@ def build(repak, check_only):
             got = modules(verify)
             check(got == payloads, 'Packaged scripts changed')
             LuaRuntime(encoding=None).compile(got[NAV])
-            check(all(x in got[NAV] for x in (b'V6.18.0', b'EXPERIMENTAL', b'"Show body"',
-                  b'"Camera height"', b'"Shoulder offset"', b'"Shoulder key"', b'"Extended zoom"',
-                  b'frozen close=retained', b'Censor Remover Aurora 0.3.3')) and
-                  all(x not in got[NAV] for x in (b'"TOOLS"', b'SURVEY ', b'markedUntil', b'CameraTrace', b'Face view')),
+            check(all(x in got[NAV] for x in (b'V6.19.0', b'EXPERIMENTAL', b'"Show body"',
+                  b'"Indoor zoom"', b'"Seat framing"', b'"Seat height"', b'"Seat side"',
+                  b'bEnableRotLagOverride=false', b'"Camera height"', b'"Shoulder offset"', b'"Shoulder key"', b'"Extended zoom"',
+                  b'frozen close=retained', b'Censor Remover Aurora 0.3.4')) and
+                  all(x not in got[NAV] for x in (b'"TOOLS"', b'SURVEY ', b'markedUntil', b'CameraTrace', b'Face view',
+                  b'Keep small props', b'api.lab', b'CameraPlusMarker', b'Detailed trace', b'api.props', b'STANDALONE SEAT')),
                   'Incorrect public interface')
     digest = sha256(result).hexdigest()
     outputs = {ZIP: result, ZIP.with_suffix('.zip.sha256'): f'{digest}  {ZIP.name}\n'.encode()}

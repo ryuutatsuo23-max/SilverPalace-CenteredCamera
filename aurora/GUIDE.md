@@ -1,8 +1,8 @@
-# Camera+ v6.18.0 for Silver Palace
+# Camera+ v6.19.0 for Silver Palace
 
 Choose your camera height, frame your character on either side and keep separate indoor and outdoor zoom distances. Press **Home** during exploration to get started.
 
-For Aurora on Windows. Includes Censor Remover v0.3.3 and unlocked camera angles. No UE4SS or external scripts required.
+For Aurora on Windows. Includes Censor Remover v0.3.4 and unlocked camera angles. No UE4SS or external scripts required.
 
 ## Install or update
 
@@ -12,15 +12,20 @@ For Aurora on Windows. Includes Censor Remover v0.3.3 and unlocked camera angles
 
 To undo the update, close Silver Palace, disable Camera+ and re-enable your previous edition. To keep the game's original off-center camera and zoom with wider tilt, choose **Original Framing + Unlocked Angles** instead. Enable only one edition.
 
-## What changed since v6.17.0
+## What's new in v6.19.0
 
-- The menu opens on **Camera**. Switch tabs with **Page Up** or **Page Down**. Both tabs remember your selected row during the session.
-- Adjust height and shoulder position on foot and on horseback. Bind a shortcut to switch between centered and shoulder framing.
-- Scrolling is smoother. The camera remembers outdoor and indoor distances separately and handles doorways, character switches and moving dismounts more smoothly.
-- **Extended zoom** adds closer and wider views. Nearby NPCs should stay solid when you enter F6 from maximum extended zoom.
-- First person follows character changes on foot. **Show body** improves outfit visibility and head shadows during movement and idle animations.
+- **Frame a seated shot.** Open the menu on a bench, sofa or chair. Lower the camera to show more of the outfit, move it sideways or pull back. Camera+ remembers the shot for your next seat.
+- **Keep your framing.** The camera blends back as you stand up, holds the street view through Esc and returns from right-click zoom in one movement. Quick mounts, sprint dismounts, character swaps and doorways have smoother transitions.
+- **Keep your height.** Exiting first person restores your chosen third-person height, including after repeated exits with Show body. First person also holds more reliably through doorways.
+- **Stay visible.** Censor Remover v0.3.4 improves seated visibility at steep angles, including when switching windows. Scenery can still fade.
 
-## Controls
+## Seated controls
+
+While seated, press **Home → Camera**. Wait for the seat to settle, then switch **Seat framing** on with **Right**. Adjust **Seat distance** (30–1000), **Seat height** (−80 to +80) and **Seat side** (−96 to +96) with **Left** and **Right**. For a lower portrait, try distance 110, height −20 and side −8.
+
+Your seated shot is separate from your standing settings. It stays in place through Alt+Tab while the same seat is active. Press **Right** on Seat framing again to stop automatic recall. **Left** on that row clears the saved shot. On some interactions the menu says **Interact**. First person is for use on foot.
+
+## Controls on foot and mounted
 
 Use **Up** and **Down** to select a row. Press **Right** to toggle or apply. Hold **Alt** to click a tab, change a setting or drag the title. Release Alt to return to mouse look. Press your menu key again to close.
 
@@ -33,6 +38,8 @@ Use **Up** and **Down** to select a row. Press **Right** to toggle or apply. Hol
 | Camera height | Use Left and Right to adjust third-person height from −40 to +60 in steps of five. Alt-click the number to reset to 0. |
 | Shoulder offset | With Shoulder view on, choose 8 to 64 units on either side. Positive puts your character on the left. Negative puts them on the right. Alt-click the number to restore +32. |
 
+**Indoor zoom** lets you go beyond 300 indoors up to 1000 with Extended zoom on. Press Right to toggle it or Left to bind a shortcut. Walls can still shorten the view.
+
 Height and offset are shared across characters. When you reset a number, release Alt to see the new framing. Your on-foot zoom stays saved while you ride. If you mounted at an extended distance and scrolled closer, scroll out one more notch at the usual wide limit to return to that distance. Speed and boost still change the field of view.
 
 ## First person is experimental
@@ -41,8 +48,10 @@ Enter on foot. Eye height adapts to supported characters. Turn on **Show body** 
 
 ## Limits and feedback
 
-Automatic Observe is disabled during on-foot exploration indoors and outdoors. Mounted Observe and F6 keep their own controls. Walls can shorten the view. Closing the map may cause a brief adjustment. Aiming, combat, dialogue and scripted scenes can interrupt the camera. Scenery and characters can still fade in some situations. If a nearby NPC fades in F6, exit, zoom in slightly and reopen F6 while standing still.
+Automatic Observe is disabled during on-foot exploration indoors and outdoors. Mounted Observe and F6 keep their own controls. Walls can shorten the view. Aiming, combat, dialogue and scripted scenes can interrupt the camera. Scenery and characters can still fade in some situations. If a nearby NPC fades in F6, exit, zoom in slightly and reopen F6 while standing still.
 
 If a game update causes problems, disable Camera+ and relaunch. For [feedback](https://gamebanana.com/mods/758321), include your game version, active mods, camera settings and steps to reproduce the issue. Hide your UID and local paths in screenshots and reports.
+
+Thanks to FransizSef for the raised-camera examples and to the community for the rotation lag tip.
 
 By DragoHorse. Thanks to [Murasaki](https://github.com/MurasakiYou/silver-palace-bureau/releases/tag/v1.0.0) for Solid Characters v2 and Free Camera Pitch. Both MIT notices are included. Unofficial mod. Use at your own risk.

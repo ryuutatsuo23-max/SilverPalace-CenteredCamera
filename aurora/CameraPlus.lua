@@ -221,7 +221,7 @@ return function(api)
         box(27,30,12,2,mint)
         box(32,25,2,12,mint)
         text(59,15,127,24,white)("Camera+")
-        text(182,23,106,12,dim)("V6.18.0")
+        text(182,23,106,12,dim)("V6.19.0")
         local closeBox=box(327,15,30,30,tile)
         text(336,19,21,17,white)("X")
         local mode=text(18,54,78,14,mint)
@@ -255,8 +255,8 @@ return function(api)
                 box(162,y+7,105,22,warn,2)
                 text(169,y+11,98,11,gold)("EXPERIMENTAL")
             end
-            if (i>=5 and i<=7) or i>=9 then
-                if i==5 or i>=9 then
+            if (i>=5 and i<=7) or i==9 or i==10 then
+                if i==5 or i==9 or i==10 then
                     local lower=i==5 and api.slower or api.lower+(i-9)*3
                     local left=api.hitbox(lower)
                     local right=api.hitbox(lower+2)
@@ -314,7 +314,10 @@ return function(api)
             end
             values[i](value)
         end
-        paint=function(index,state,details,status,first,scroll,preview,shoulder)
+        local seatNames={[4]="Seat framing",[5]="Seat distance",[9]="Seat height",[10]="Seat side"}
+        local wasSeated
+        paint=function(index,state,details,status,first,scroll,preview,shoulder,seated)
+            if seated~=wasSeated then previous,wasSeated=nil,seated end
             local hot=pointer.hover()
             local hoverRow=hot
             if hot==#names+2 then hoverRow=1
@@ -325,7 +328,7 @@ return function(api)
                 for i,p in ipairs(pages) do
                     p:SetVisibility(i==page and UE.ESlateVisibility.HitTestInvisible or UE.ESlateVisibility.Collapsed)
                 end
-                local shift=(7-(page==2 and folded and 1 or #api.pages[page]))*40
+                local shift=(8-(page==2 and folded and 1 or #api.pages[page]))*40
                 branch:SetVisibility(folded and UE.ESlateVisibility.Collapsed or UE.ESlateVisibility.HitTestInvisible)
                 lower:SetPosition(UE.FVector2D(0,-shift*s))
                 background:SetSize(UE.FVector2D(374*s,(api.panelHeight-shift)*s))
@@ -339,7 +342,7 @@ return function(api)
                 end
                 for i,v in ipairs(rows) do
                     v:SetColorAndOpacity(i==index and active or i==hoverRow and hover or tile)
-                    titles[i]((i==index and ">  " or "    ")..names[i])
+                    titles[i]((i==index and ">  " or "    ")..(seated and seatNames[i] or names[i]))
                 end
                 closeBox:SetColorAndOpacity(hot==#names+1 and active or tile)
                 for id,arrow in pairs(arrows) do
@@ -353,14 +356,18 @@ return function(api)
             set(1,first)
             set(2,scroll)
             set(3,preview)
-            set(4,shoulder)
-            set(5,controls.sensitivity())
+            local v=seated and api.seat.values
+            set(4,seated and (v and "On" or "Off") or shoulder)
+            set(5,seated and (v and ("%.0f"):format(v.distance) or "-") or controls.sensitivity())
             local listen=controls.listening
-            set(6,listen and not listen.shoulder and "Press key" or controls.label())
+            set(6,listen and not listen.shoulder and not listen.indoor and "Press key" or controls.label())
             set(7,listen and listen.shoulder and "Press key" or controls.shoulderLabel())
             set(8,controls.extended and "On" or "Off")
-            set(9,controls.lift==0 and "0" or ("%+d"):format(controls.lift))
-            set(10,("%+d"):format(controls.width))
+            local height=seated and (v and v.height or 0) or controls.lift
+            local width=seated and (v and v.side or 0) or controls.width
+            set(9,height==0 and "0" or ("%+d"):format(height))
+            set(10,width==0 and "0" or ("%+d"):format(width))
+            set(11,listen and listen.indoor and "Press key" or controls.indoor and "On" or "Off")
             menuKey(controls.label())
             note(status)
         end
@@ -400,7 +407,7 @@ return function(api)
     local function navigate(pc)
         local action
         for _,k in ipairs(navigation) do
-            if k~=controls.key and k~=controls.shoulder and edge(pc,k) and not action then
+            if k~=controls.key and k~=controls.shoulder and k~=controls.indoorKey and edge(pc,k) and not action then
                 action=k
             end
         end
@@ -433,6 +440,7 @@ return function(api)
         local home=edge(pc,"Home")
         local pressed=controls.key=="Home" and home or (controls.key~="Home" and edge(pc,controls.key))
         local shoulder=controls.shoulder and edge(pc,controls.shoulder)
+        local indoor=controls.indoorKey and edge(pc,controls.indoorKey)
         if controls.resetHeld(held.Home,now) then
             held={}
             wanted,retry,failures,reason=true,0,0,"requested"
@@ -440,6 +448,8 @@ return function(api)
             wanted=not wanted
             if not wanted then hide("Home");return "close" end
             retry,failures,reason=0,0,"requested"
+        elseif indoor then
+            return "indoorZoom"
         elseif shoulder then
             return "shoulder"
         end
@@ -606,7 +616,39 @@ return function(api,ui)
         elseif o.arm and valid(o.arm) and call(o.arm,"GetOwner")==o.target and
             call(o.arm,"IsActive")==true then return o.arm end
     end
+    local chair
+    local function sameSeat(pc)
+        return chair and chair.pc==pc and chair.manager==field(pc,"PlayerCameraManager")
+            and chair.target==call(pc,"GetViewTarget") and valid(chair.manager) and valid(chair.target)
+            and valid(chair.sys) and api.stationary(chair)
+    end
+    local function seatedLens(pc,now)
+        if not pc then
+            chair,api.seat.live=nil,nil
+            return api.seat.reset()
+        end
+        local pawn,manager,target=field(pc,"Pawn"),field(pc,"PlayerCameraManager"),call(pc,"GetViewTarget")
+        local world,cam=_SP.GetWorld(),field(_SP,"CameraSystem")
+        if chair and (chair.pc~=pc or chair.pawn~=pawn or chair.world~=world or chair.cam~=cam
+            or chair.manager~=manager or chair.target~=target or chair.named~=api.seated) then
+            api.seat.reset("Seat camera changed")
+            chair=nil
+        end
+        if not chair then
+            chair={pc=pc,pawn=pawn,world=world,cam=cam,manager=manager,target=target,named=api.seated,refresh=0}
+        end
+        if now>=chair.refresh then
+            local sys=registry(world)
+            if not sys and typed(cam,"SPCameraGameSystem") then sys=cam end
+            if chair.sys~=sys then api.seat.reset("Seat camera changed") end
+            chair.sys,chair.refresh=sys,now+.5
+        end
+        local b=chair.sys and valid(chair.sys) and snapshot(origin(chair.sys))
+        api.seat.watch(chair,now,b)
+    end
+    local transferLift,landing
     local function reset(mode,pc,pawn,skip)
+        transferLift=nil
         -- Only carry value settings across a direct local swap. Never
         -- transfer a camera handle, component, pivot or visibility ledger.
         local switched=mode=="foot" and not skip and context and context.mode=="foot"
@@ -616,7 +658,18 @@ return function(api,ui)
             and ((mode=="mount" and context.mode=="foot") or (mode=="foot" and context.mode=="mount"))
             and api.mode.canTransfer(context)
         local eye=switched=="eye" and api.mode.partyIntent()
+        if switched then api.partySwaps=(api.partySwaps or 0)+1 end
+        landing=mode=="foot" and context and context.pc==pc and context.mode=="mount"
+            and context.world==_SP.GetWorld() and not skip
+        if landing then
+            api.landings=(api.landings or 0)+1
+        end
+        if context then context.releasedLift=nil end
         api.mode.exit("view changed")
+        if (switched=="third" or saddle) and api.controls.lift~=0 and not api.mode.busy() and api.near.available() then
+            -- One verified registry comparison only. Never reuse the previous request.
+            transferLift={system=context.sys,value=context.releasedLift}
+        end
         context=nil
         if switched then api.memory.switch() end
         if eye and api.near.available() and not api.mode.busy() then return eye end
@@ -624,18 +677,58 @@ return function(api,ui)
         if switched and api.mode.needsShoulder() and api.near.available() then return switched end
     end
     local function close()
+        for _=1,3 do if seatedLens(nil) then break end end
         reset()
         for _=1,3 do api.mode.retry() end
         ui.close()
     end
-    local function pause(why)
+    local function pause(why,now)
+        if now then api.seat.depart(context,now) end
         if context and context.mode=="foot" then api.memory.pause() end
         reset()
         ui.hide(why)
     end
+    -- Menus and free look are temporary views over VELOCITY_EXPLORE.
+    -- Retain the already verified entry only. No replacement requests,
+    -- wheel sampling, Home input or player visibility changes while away.
+    local function retain(pc,now,dt)
+        local o=context
+        if not api.allowHold or not o or o.mode~="foot" or o.pc~=pc or not pc
+            or dt>.35 or not o.sampleTime
+            or (not api.pauseKind and now-o.sampleTime>.25) or o.collision=="true" then return nil,"context" end
+        local states=field(UE,"EWorldState")
+        local state=call(field(_SP,"WorldStateSystem"),"GetCurrentWorldState")
+        if state==nil then return nil,"unavailable" end
+        local focus=state==field(states,"EWS_Focus")
+        -- Tick 9849 in prior testing lost the cursor one tick before leaving
+        -- the UI world. Do not drop the lens in that final interval.
+        local cursor=field(pc,"bShowMouseCursor")
+        local menu=state==field(states,"EWS_UISystem") and (cursor==true or
+            (cursor==false and api.pauseKind==2 and o.menuCursor and now-o.menuCursor<.16))
+        if not focus and not menu then return nil,"world state" end
+        if o.world~=_SP.GetWorld() or o.cam~=field(_SP,"CameraSystem") or not valid(o.sys)
+            or not valid(pc) or call(pc,"IsLocalController")~=true
+            or UE.UGameplayStatics.GetPlayerController(o.world,0)~=pc
+            or o.pawn~=field(pc,"Pawn") or not valid(o.pawn) or call(o.pawn,"GetWorld")~=o.world then return nil,"owner" end
+        if field(pc,"bCinematicMode") or field(o.cam,"bDialogueCameraActive") or api.photoActive(o.cam)==true
+            or call(o.cam,"IsObserveCameraActive")~=false then return nil,"special lens" end
+        if call(o.pawn,"IsAiming")==true then return nil,"aiming" end
+        if o.manager~=field(pc,"PlayerCameraManager") or not valid(o.manager)
+            or field(o.manager,"PCOwner")~=pc or not valid(o.target)
+            or call(pc,"GetViewTarget")~=o.target or o.viewRoute~="proxy" then return nil,"target" end
+        if not api.mode.holdable(o) then return nil,"unsettled" end
+        local kind=focus and 1 or 2
+        if menu and cursor then o.menuCursor=now end
+        if api.pauseKind~=kind then
+            ui.hide("exploration held")
+            if focus then api.focusHolds=(api.focusHolds or 0)+1
+            else api.menuHolds=(api.menuHolds or 0)+1 end
+        end
+        return kind,focus and "focus" or "menu"
+    end
     -- A character change releases the old request before this view runs.
     -- Resolve only the registry on the first new gameplay tick. Leave the
-    -- component survey on its normal schedule. Never reuse a pawn, camera
+    -- component sample on its normal schedule. Never reuse a pawn, camera
     -- handle, zoom correction or socket height across this boundary.
     local function prepareShoulder(o,now,cursor,eye)
         if cursor or o.mode~="foot" or (not eye and not api.mode.needsShoulder()) then return end
@@ -649,6 +742,14 @@ return function(api,ui)
             o.party=eye
         elseif api.mode.needsShoulder() then o.sideStart=now end
     end
+    -- Only indoor bounds consult this preference. The normal indoor
+    -- distance remains on disk while the wider slot lives in this session.
+    local function scope()
+        local active=api.controls.indoor and api.controls.extended
+        local trim=api.wideIndoor and not active
+        api.memory.indoorRange(active)
+        if trim then api.mode.rangeChanged(true) end
+    end
     local function view(mode,pc,pawn,cam,manager,target,v,now,cursor,characterSwitch)
         local slot=profiles[mode]
         if not slot then reset();return end
@@ -658,23 +759,28 @@ return function(api,ui)
             -- The pause already retired a missing context. Resetting it
             -- twice would discard a wheel input on the first frame back.
             if o then reset() end
-            o={mode=mode,pc=pc,pawn=pawn,world=_SP.GetWorld(),manager=manager,cam=cam,target=target}
+            o={mode=mode,pc=pc,pawn=pawn,world=_SP.GetWorld(),manager=manager,cam=cam,target=target,since=now}
             context=o
             refresh=true
             slot.manager,slot.branch,slot.live="settling",nil,nil
             local eye=type(characterSwitch)=="table" and characterSwitch
-            if eye and eye.ride then o.saddle,o.rideArm={start=now},eye.arm
+            if landing then o.landed,landing=now,nil end
+            if transferLift then
+                o.previousLift,o.liftStart,transferLift=transferLift,now,nil
+            end
+            if eye and eye.ride then o.saddle,o.rideArm={start=now,native=eye.native},eye.arm
             else prepareShoulder(o,now,cursor,eye) end
             if o.sideStart and characterSwitch then api.mode.beginSwitch(o,now,eye and "eye" or characterSwitch) end
         end
+        scope()
         -- On return, resolve the same verified registry route before the
-        -- slow component survey. Do not retain the previous camera object.
+        -- slow component sample. Do not retain the previous camera object.
         if o.party and (cursor or now-o.party.start>.45) then o.party=nil end
-        if (o.party or o.saddle) and not o.sys and (not o.nextAttempt or now>=o.nextAttempt) then
+        if (o.party or o.saddle or o.liftStart) and not o.sys and (not o.nextAttempt or now>=o.nextAttempt) then
             o.nextAttempt=now+.04
             local ok,sys=pcall(registry,o.world)
             if ok and sys then o.sys,o.route=sys,"registry" end
-        elseif not o.sys and mode=="foot" and not cursor and api.memory.wake() and not o.early then
+        elseif not o.sys and mode=="foot" and not cursor and (api.memory.wake() or api.seat.pending(now)) and not o.early then
             o.early=true
             local ok,sys=pcall(registry,o.world)
             if ok and sys then o.sys,o.route=sys,"registry" end
@@ -692,7 +798,7 @@ return function(api,ui)
         local body=snapshot(source(o))
         if not o.party or body then api.mode.sample(o,body,v,now,cursor) end
         -- Numeric snapshots only. Never hold an engine struct for the next update.
-        o.rideView,o.sampleTime=v,now
+        o.frameBody,o.frameView,o.sampleTime=body,v,now
         o.collision=v.collision
         o.length,o.offset=body and body.length,body and body.y
         local line=("back=%s side=%s fov=%s pitch=%s live=%s"):format(
@@ -732,7 +838,7 @@ return function(api,ui)
             else o.phase=nil end
         else o.phase=nil
         end
-        if o.saddle then return .025 end
+        if o.saddle or o.liftStart or o.retrySaddle then return .025 end
         if o.rideBlend and not o.frameFailed and v.collision~="true" then return .004 end
         if o.party or (o.sideStart and o.switch) then return 0 end
         if not cursor and api.memory.waiting(now) then return .015 end
@@ -756,12 +862,12 @@ return function(api,ui)
     -- Drawing and pointer hit tests share the same logical Slate rectangles.
     local controls=api.controls
     api.rows={"First person","Scroll out to exit","Show body","Shoulder view","Scroll sensitivity","Menu key",
-              "Shoulder key","Extended zoom","Camera height","Shoulder offset"}
+              "Shoulder key","Extended zoom","Camera height","Shoulder offset","Indoor zoom"}
     -- IDs stay stable for diagnostics. Tab order drives both drawing and
     -- navigation, including the wrap from the last row to the next page.
     api.tabs={"Camera","First person"}
-    api.pages={{4,5,6,7,8,9,10},{1,2,3}}
-    api.panelHeight=488
+    api.pages={{4,5,6,7,8,9,10,11},{1,2,3}}
+    api.panelHeight=528
     api.rowY,api.pageOf,api.lineOf={},{},{}
     local order,position,last={},{},{}
     for tab,page in ipairs(api.pages) do
@@ -805,8 +911,19 @@ return function(api,ui)
     local feel={"Game zoom with close-up assist","Small steps for precise framing",
                 "Medium steps on foot","Large steps on foot"}
     local function label(b) return b and "On" or "Off" end
-    local function update(pc,now,cursor)
+    local function needsStanding(row)
+        return row==1 or row==3 or row==4
+    end
+    local function update(pc,now,cursor,seated)
         local action=ui.poll(pc,now,cursor)
+        if action=="indoorZoom" then
+            local o=context
+            if o and o.mode=="foot" and not cursor and o.pc==pc and controls.extended
+                and not api.near.guard(o,{route=o.viewRoute},false) then
+                controls.toggleIndoor(now)
+                scope()
+            end
+        end
         if action=="shoulder" then
             local o=context
             if o and (o.mode=="foot" or o.mode=="mount") and not cursor and not api.near.active()
@@ -835,6 +952,17 @@ return function(api,ui)
             index=action
             action="Right"
         end
+        -- Reuse the three numeric controls without touching saved walking
+        -- settings. Enabling framing and adjusting a value are separate.
+        if seated and (index==4 or index==5 or index==9 or index==10)
+            and (action=="Left" or action=="Right" or action=="Reset") then
+            if index~=4 or action=="Right" or action=="Left" then
+                api.seat.edit(chair,now,index,action=="Reset" and 0 or action=="Right" and 1 or -1)
+            end
+            nextPaint=0
+            action=nil
+        end
+        if seated and action=="Right" and needsStanding(index) then action=nil end
         if action=="fold" or (action=="Left" and index==1) then
             controls.folded=not controls.folded
             index=1
@@ -846,6 +974,7 @@ return function(api,ui)
             controls.change(action=="Right" and 1 or -1,now)
         elseif (index==9 or index==10) and (action=="Left" or action=="Right" or action=="Reset") then
             controls.framing(now,action=="Reset" and 0 or action=="Right" and 1 or -1,index==10)
+        elseif action=="Left" and index==11 then controls.listen(now,false,true)
         elseif action=="Left" and index==7 then controls.unbind(now)
         elseif action=="Right" then
             if index==1 then api.mode.toggle(o,cursor)
@@ -855,7 +984,11 @@ return function(api,ui)
             elseif index==6 or index==7 then controls.listen(now,index==7)
             elseif index==8 then
                 controls.extend(now)
-                api.mode.rangeChanged(now)
+                api.mode.rangeChanged()
+                scope()
+            elseif index==11 then
+                controls.toggleIndoor(now)
+                scope()
             end
         end
         last[api.tab()]=index
@@ -877,9 +1010,20 @@ return function(api,ui)
         elseif index==6 then note=controls.key=="Home" and "Choose a free key with Right" or "Hold Home to reset the key"
         elseif index==7 then note="Right to bind, Left to clear"
         elseif index==8 then note="Indoors, outdoors and on mounts"
+        elseif index==11 then note=not controls.extended and "Requires Extended zoom"
+            or "Max 1000 / Left: key ("..controls.indoorLabel()..")"
         elseif index==9 then note=api.mode.liftHint()
         elseif index==10 then note=side=="On" and "Negative left, positive right" or "Turn on Shoulder view to preview" end
-        if not o or not o.length then note="Waiting for camera readings" end
+        if seated then
+            title,detail=api.interaction and "Interact" or "Seated",api.seat.status
+            if index==4 then note=api.seat.values and "Right off / Left clears save" or "Right on + remember / Left clear"
+            elseif index==5 or index==9 or index==10 then
+                note=not api.seat.values and "Enable Seat framing first"
+                    or index==5 and "Left closer, Right farther"
+                    or index==9 and "Left lowers, Right raises"
+                    or "Left or Right to shift"
+            elseif needsStanding(index) then note="Stand up to use this option" end
+        elseif not o or not o.length then note="Waiting for camera readings" end
         if status=="Off" and o and o.mode=="mount" then
             detail=o.rideBlend and "Mounted zoom   /   Adjusting"
                 or o.rideArm and "Mounted zoom   /   Extended" or "Mounted zoom   /   200 to 800"
@@ -889,15 +1033,17 @@ return function(api,ui)
             end
         end
         note=controls.note(now,cursor) or note
-        ui.draw(now,index,title,detail,note,status,label(api.mode.scroll()),preview,side)
+        ui.draw(now,index,title,detail,note,status,label(api.mode.scroll()),preview,side,seated)
     end
-    local function frame(pc,now,cursor)
-        if not menuFault and not pcall(update,pc,now,cursor) then
+    local function frame(pc,now,cursor,seated)
+        if not menuFault and not pcall(update,pc,now,cursor,seated) then
+            if seated then api.seat.reset("Seat panel closed") end
             menuFault=true
             pcall(ui.close)
         end
     end
-    local function report(out)
+    local function report(out,exploring)
+        out[#out+1]=("party swaps=%d landings=%d"):format(api.partySwaps or 0,api.landings or 0)
         out[#out+1]=ui.report()..(" row=%d fault=%s"):format(index,menuFault and "yes" or "no")
         out[#out+1]="panel tab="..api.tabs[api.tab()].." line="..api.lineOf[index]
         out[#out+1]=api.near and api.near.report() or "first person=off"
@@ -907,9 +1053,12 @@ return function(api,ui)
         out[#out+1]=controls.report()
         out[#out+1]=api.mode.tuning()
         out[#out+1]=api.mode.report()
+        out[#out+1]=api.mode.rotationReport()
         out[#out+1]=api.mode.area()
         out[#out+1]=api.mode.zoom()
         out[#out+1]=api.memory.report()
+        out[#out+1]=("Indoor zoom=%s active=%s eye repairs=%d bridges=%d key=%s"):format(label(controls.indoor),label(api.wideIndoor),api.eyeRepairs or 0,api.eyeBridges or 0,controls.indoorLabel())
+        out[#out+1]=("aligned holds=%d direct indoor returns=%d"):format(api.eyeHolds or 0,api.roomReturns or 0)
         out[#out+1]=api.mode.placement()
         out[#out+1]=api.mode.handoff()
         out[#out+1]=api.mode.sideReport()
@@ -960,7 +1109,7 @@ return function(api,ui)
             o.rideLimit=o.rideLimit or o.rideArm
         else
             if not o.rideLimit or o.saddle or not o.length or now-o.sampleTime>=.35
-                or o.collision=="true" or not valid(o.sys) or api.near.guard(o,o.rideView,false) then return end
+                or o.collision=="true" or not valid(o.sys) or api.near.guard(o,o.frameView,false) then return end
             -- The last cached sample can precede release by a frame. Check
             -- the actual native stop on this tick, even on a quick reversal.
             local length=field(origin(o.sys),"SpringArmLength")
@@ -970,14 +1119,14 @@ return function(api,ui)
         o.rideBlend={direction=sign,last=now,from=from,delta=(sign<0 and 800 or o.rideLimit)-from,slope=0}
         return true
     end
-    return {rideWheel=rideWheel,
-        view=view,resolve=resolve,frame=frame,report=report,close=close,pause=pause,
+    return {rideWheel=rideWheel,seatedLens=seatedLens,sameSeat=sameSeat,retain=retain,
+        view=view,resolve=resolve,frame=frame,report=report,close=close,pause=pause,dismiss=ui.close,hideSeat=ui.hide,
         reset=reset,needsRefresh=function()return refresh end}
 end
 
 end
 local function makeObserver()
--- Camera+ V6.17 Aurora capability check. Receives the existing fade driver's
+-- Camera+ v6.19.0 Aurora capability check. Receives the existing fade driver's
 -- validated context. On-foot tuning uses temporary camera requests.
 -- No preset is written at runtime.
 return function(api,tools)
@@ -1006,11 +1155,161 @@ return function(api,tools)
     local function num(n)
         return finite(n) and ("%.1f"):format(n) or "?"
     end
-    local function save(force)
+    -- The visibility driver releases the pawn on a world-state pause.
+    -- Re-resolve the local owner before allowing seat controls. Interactive also
+    -- covers other actions. Only a named chair gets the Seated label.
+    local nextSeat,seatEntries,seatLast=0,0,"none"
+    local quietSince,quietOwner,quietPawn,quietWorld
+    local function seatCheck(pc,retain)
+        local state=call(field(_SP,"WorldStateSystem"),"GetCurrentWorldState")
+        api.seatWorld=state
+        local interactive=field(field(UE,"EWorldState"),"EWS_Interactive")
+        if interactive==nil or state~=interactive then return false,"world "..num(state) end
+        local w=_SP.GetWorld()
+        local actor=field(pc,"Pawn")
+        local system=field(_SP,"CameraSystem")
+        if not w or UE.UGameplayStatics.GetPlayerController(w,0)~=pc
+            or call(pc,"IsValid")~=true or call(pc,"IsLocalController")~=true
+            or call(actor,"IsValid")~=true or call(actor,"GetWorld")~=w
+            or field(pc,"bCinematicMode") or (not retain and field(pc,"bShowMouseCursor"))
+            or field(system,"bDialogueCameraActive") or call(system,"IsObserveCameraActive")~=false
+            or call(actor,"IsAiming")==true then return false,"blocked" end
+        local sit=field(field(UE,"ECharacterInteractionState"),"SitChair")
+        -- A missing binding or a successful empty read differs from a
+        -- failed call. Never promote a getter exception to an interaction.
+        local getter=field(actor,"GetCharacterInteractionState")
+        local readable,value=true,nil
+        if getter then
+            readable,value=pcall(getter,actor)
+            if not readable then value=nil end
+        end
+        value=value or field(actor,"CharacterInteractionState")
+            or call(actor,"GetCharacterInteractionState_CPP") or call(pc,"GetPlayerInteractionState")
+        if value==nil then
+            local roles=field(_SP,"RoleManagerSystem")
+            value=call(roles,"GetCharacterInteractionState") or call(roles,"GetCharacterInteractionState_CPP")
+                or call(roles,"GetPlayerInteractionState")
+        end
+        if sit~=nil and value==sit then return true,"SitChair" end
+        local posture=field(field(actor,"PostureComp"),"NameOfCurrentPosture")
+        local name=type(posture)=="string" and posture or call(posture,"ToString")
+        if name=="ChairLoop" or name=="ChairLoopPerform" then return true,name end
+        -- prior testing on the S.T.A.T.S. sofa exposed Interactive and
+        -- SitChair's enum but neither a current value nor a posture.
+        -- Offer keyboard settings on explicit Home after a stable local
+        -- interaction. Only the separate steep-view check may request visibility.
+        if sit~=nil and value==nil and posture==nil then
+            if not readable then return false,"interaction read failed" end
+            if field(actor,"IsAiming") and call(actor,"IsAiming")~=false then
+                return false,"aim read failed"
+            end
+            return "interaction","local interaction",actor,w
+        end
+        return false,"interactive state "..num(value).." sit "..num(sit).." posture "..(name and "other" or "?")
+    end
+    local seatOwner,seatActor,seatMap,seatSystem
+    local protected,started,wasSolid=0,0,false
+    local seatManager,seatTarget
+    function api.seatGate(w,pc,actor,cam,retain)
+        if fault or not (api.seated or api.interaction) or not actor or actor~=seatActor
+            or pc~=seatOwner or w~=seatMap or cam~=seatSystem then return false end
+        local mgr=field(pc,"PlayerCameraManager")
+        local target=call(pc,"GetViewTarget")
+        -- Cursor visibility can mean focus loss OR a menu. Never start a
+        -- request here. Retain only the same active interaction and lens.
+        if retain then
+            if not api.seatSolid or not mgr or mgr~=seatManager or not target or target~=seatTarget
+                or call(mgr,"IsValid")~=true or call(target,"IsValid")~=true
+                or field(pc,"bShowMouseCursor")~=true then return false end
+        else
+            seatManager,seatTarget=mgr,target
+        end
+        local result=seatCheck(pc,retain)
+        if api.seated then return result==true end
+        -- A generic interaction can also be a non-seat. Require the exact
+        -- same stable local owner plus a steep view from below. Release
+        -- early on return to eye level. Do not depend on tracing or Home.
+        if result~="interaction" then return false end
+        local pitch=field(call(mgr,"GetCameraRotation"),"Pitch")
+        return finite(pitch) and pitch>=(api.seatSolid and 30 or 40) and pitch<=90.1
+    end
+    local function seatFrame(pc,eligible,background)
+        api.seatCursor=false
+        -- A visible cursor can be Alt+Tab or a menu. Keep the existing
+        -- shot only for its original, still-valid local interaction.
+        -- Never poll keys, open a panel or submit a new handle in this path.
+        if background and pc and pc==seatOwner and (api.seated or api.interaction)
+            and field(pc,"bShowMouseCursor")==true and seatActor==field(pc,"Pawn")
+            and seatSystem==field(_SP,"CameraSystem") and seatMap==_SP.GetWorld() then
+            local ok,result=pcall(seatCheck,pc,true)
+            if ok and ((api.seated and result==true) or (api.interaction and result=="interaction"))
+                and tools.sameSeat(pc) then
+                if not api.wasSeatCursor then tools.hideSeat("seat cursor") end
+                api.seatCursor,api.wasSeatCursor=true,true
+                if api.seatSolid then protected=protected+1 end
+                tools.seatedLens(pc,elapsed)
+                return
+            end
+        end
+        if not eligible then tools.seatedLens(nil) end
+        if not eligible and api.seatSolid and pc and field(pc,"bShowMouseCursor")==true then
+            -- The driver revalidated this exact seat this tick. Visibility
+            -- alone continues. Drop the panel and do not read any keys.
+            if not api.wasSeatCursor then tools.dismiss();tools.pause("seat cursor") end
+            api.seatCursor,api.wasSeatCursor=true,true
+            protected=protected+1
+            return
+        end
+        api.wasSeatCursor=nil
+        local active,interactive=false,false
+        if eligible and pc then
+            if not api.seated and not api.interaction and elapsed<nextSeat then return end
+            nextSeat=elapsed+.2
+            local ok,found,why,actor,w=pcall(seatCheck,pc)
+            active=ok and found==true
+            seatLast=ok and why or "unavailable"
+            if not ok then api.seatWorld=nil end
+            if ok and found=="interaction" then
+                if pc~=quietOwner or actor~=quietPawn or w~=quietWorld then
+                    quietSince,quietOwner,quietPawn,quietWorld=elapsed,pc,actor,w
+                end
+                interactive=elapsed-quietSince>=.45
+            else quietSince,quietOwner,quietPawn,quietWorld=nil,nil,nil,nil end
+        else
+            api.seatWorld=nil
+            nextSeat=0
+            quietSince,quietOwner,quietPawn,quietWorld=nil,nil,nil,nil
+        end
+        if active and not api.seated then seatEntries=seatEntries+1 end
+        if (not active and api.seated) or (not interactive and api.interaction) then
+            tools.pause("left interaction")
+            nextSeat=0
+        end
+        -- Do not auto-open a previously requested panel in an unidentified
+        -- interaction, or carry that panel back into exploration.
+        if interactive~=(api.interaction==true) then tools.dismiss() end
+        api.seated,api.interaction=active,interactive
+        if active or interactive then
+            seatOwner,seatActor,seatMap,seatSystem=pc,field(pc,"Pawn"),_SP.GetWorld(),field(_SP,"CameraSystem")
+            if api.seatSolid then
+                protected=protected+1
+                if not wasSolid then started=started+1 end
+            end
+            tools.seatedLens(pc,elapsed)
+            tools.frame(pc,elapsed,false,true)
+        else
+            if eligible then tools.seatedLens(nil) end
+            seatOwner,seatActor,seatMap,seatSystem=nil,nil,nil,nil
+            seatManager,seatTarget=nil,nil
+        end
+        wasSolid=api.seatSolid
+    end
+    local peakGap=0
+    local function save(force,exploring)
         if not force and elapsed<nextSave then return end
         nextSave=elapsed+2
-        local lines={"Camera+ v6.18.0 Aurora", "Censor Remover 0.3.3 integrated",
-                     "state="..current, "wheel counts are observations; targets are simulated"}
+        local lines={"Camera+ v6.19.0 Aurora", "camera=transitions and seat controls, Censor Remover 0.3.4 integrated",
+                     "state="..(api.pauseKind and "paused" or current), "wheel counts are observations; targets are simulated"}
         lines[#lines+1]=("wheel exit=signals %d last %s"):format(exitCount,exitSource)
         for _,id in ipairs({"foot","mount","unknown"}) do
             local s=slots[id]
@@ -1024,7 +1323,18 @@ return function(api,tools)
         end
         if wideView then lines[#lines+1]="mount FOV >= 100 "..wideView end
         if flightView then lines[#lines+1]="mount steady 115 deg signature "..flightView end
-        tools.report(lines)
+        lines[#lines+1]=("seat check=%s entries %d last %s"):format(
+            api.seated and "seated" or api.interaction and "interaction" or "inactive",seatEntries,seatLast)
+        lines[#lines+1]=("seat protection=%s starts=%d ticks=%d"):format(api.seatSolid and "requested" or "idle",started,protected)
+        lines[#lines+1]="seat cursor="..(api.seatCursor and "retained" or "no")
+        lines[#lines+1]=api.seat.report()
+        lines[#lines+1]=("height recovery carried=%d retried=%d"):format(api.eyeCarry or 0,api.eyeRetry or 0)
+        lines[#lines+1]=("input gap ms=%d"):format(math.ceil(peakGap*1000))
+        lines[#lines+1]=api.seat.preference().." sprint proofs="..(api.sprintLandings or 0).." quick mounts="..(api.quickMounts or 0)
+        lines[#lines+1]=("exploration holds=focus %d menu %d fallbacks %d portrait returns %d outdoor restores %d last=%s"):format(
+            api.focusHolds or 0,api.menuHolds or 0,api.pauseFallbacks or 0,api.portraitReturns or 0,
+            api.outdoorRestores or 0,api.holdReason or "none")
+        tools.report(lines,exploring and current=="foot")
         local text=table.concat(lines,"\n")
         if text~=lastText then
             local ok,done=pcall(api.write,output,text)
@@ -1321,14 +1631,45 @@ return function(api,tools)
     end
     local wasCursor=false
     local function sample(dt,stage,profile,pc,pawn,cam,cursor)
+        peakGap=math.max(math.min(.35,dt),peakGap*.96)
         elapsed=elapsed+math.max(0,math.min(dt,1))
         if stage~="solid requested" or not pc or not pawn or not cam then
-            if current~="paused" then tools.pause(stage or "pause");api.zoom.reset() end
+            if current=="foot" and (stage=="paused" or stage=="UI") then
+                local ok,kind,reason=pcall(tools.retain,pc,elapsed,dt)
+                api.holdReason=ok and reason or "binding error"
+                if ok and kind then
+                    if not api.pauseKind then api.zoom.reset();clearSample() end
+                    api.pauseKind=kind
+                    nextView,wasCursor=0,false
+                    save(false)
+                    return
+                end
+            end
+            api.pauseKind=nil
+            if current~="paused" then tools.pause(stage or "pause",elapsed);api.zoom.reset() end
             current="paused";previous=nil;active=nil;wasCursor=false
+            -- A slow frame alone must not end the interaction. Fully
+            -- revalidate it, while suppressing fresh acquisition on a gap.
+            local existing=api.seated or api.interaction
+            local background=api.seatBackground and field(pc,"bShowMouseCursor")==true
+            seatFrame(pc,stage=="paused" and not cursor and not background and (dt<=.35 or existing),background)
             clearSample()
             save(false)
             return
         end
+        if api.pauseKind then
+            api.pauseKind=nil
+            api.mode.rejoin(elapsed)
+        end
+        if api.seated or api.interaction or quietSince or api.seatWorld~=nil then
+            if not cursor and profile=="foot" then api.seat.leave(elapsed) end
+            seatFrame(nil,false)
+        end
+        if not api.seat.clear() and not api.seat.reset() then
+            save(false)
+            return
+        end
+        nextSeat=0
         current=slots[profile] and profile or "unknown"
         local s=slots[current]
         local characterSwitch
@@ -1401,8 +1742,7 @@ return function(api,tools)
             tools.resolve(current,elapsed)
         end
         tools.frame(pc,elapsed)
-        -- Inspect on extra ticks without driving the controller more often.
-        save(false)
+        save(false,true)
     end
     return function(...)
         api.mode.retry()
@@ -1410,6 +1750,7 @@ return function(api,tools)
         if not pcall(sample,...) then
             api.zoom.stop()
             pcall(tools.close)
+            api.pauseKind=nil
             fault=true;current="camera stopped after error";previous=nil
             clearSample()
             pcall(save,true)
@@ -1447,6 +1788,13 @@ return function(api)
     local loaded,storage,notice,untilTime,resetAt=false,"default",nil,0,nil
     -- Separate from CP1/CP2 so a rollback retains the user's bindings.
     local heightFile="DragoHorse_CameraPlusHeight.txt"
+    local indoorFile="DragoHorse_CameraPlusIndoor.txt"
+    local function readIndoor()
+        local dir=api.field(api.field(api.field(_SP,"PathUtil"),"DirectoryType"),"Saved")
+        if not dir then return end
+        local s=api.call(_SP.LoadManager,"LoadFileToString",indoorFile,"DragoHorse_CameraPlusIndoor",dir)
+        if type(s)=="string" and #s<=32 then return s:match("^%s*CI1 ([01]) (%w+)%s*$") end
+    end
     local function readLift()
         local dir=api.field(api.field(api.field(_SP,"PathUtil"),"DirectoryType"),"Saved")
         if not dir then return end
@@ -1489,10 +1837,28 @@ return function(api)
         loadMain()
         local h,w=readLift()
         if h and w then opt.lift,opt.width=h,w end
+        local enabled,key=readIndoor()
+        opt.indoor=enabled=="1"
+        if allowed[key] and key~="Home" and key~=opt.key and key~=opt.shoulder then
+            opt.indoorKey=key
+        end
     end
     local function message(now,s)
         notice,untilTime=s,now+2.2
     end
+    local function saveIndoor(now)
+        local flag,key=opt.indoor and "1" or "0",opt.indoorKey or "None"
+        local ok,done=pcall(api.write,indoorFile,"CI1 "..flag.." "..key)
+        local stored,binding=readIndoor()
+        if not ok or not done or stored~=flag or binding~=key then
+            message(now,"Indoor zoom for this session only")
+        end
+    end
+    function opt.toggleIndoor(now)
+        opt.indoor=not opt.indoor
+        saveIndoor(now)
+    end
+    function opt.indoorLabel() return short[opt.indoorKey] or opt.indoorKey or "Unbound" end
     function opt.framing(now,step,side)
         local h,w=opt.lift,opt.width
         if side then
@@ -1540,13 +1906,25 @@ return function(api)
     function opt.cancel()
         opt.listening,resetAt=nil,nil
     end
-    function opt.listen(now,shoulder)
+    function opt.listen(now,shoulder,indoor)
         notice=nil
-        opt.listening={deadline=now+12,shoulder=shoulder}
+        opt.listening={deadline=now+12,shoulder=shoulder,indoor=indoor}
     end
     local function choose(name,now)
         local side=opt.listening and opt.listening.shoulder
+        local indoor=opt.listening and opt.listening.indoor
         opt.cancel()
+        if indoor then
+            if name=="Home" or name==opt.key or name==opt.shoulder then
+                message(now,"Key in use. Choose another")
+            else
+                opt.indoorKey=name
+                message(now,"Indoor zoom key: "..opt.indoorLabel())
+                saveIndoor(now)
+            end
+            return
+        end
+        if name==opt.indoorKey then message(now,"Key in use. Choose another");return end
         if (side and (name=="Home" or name==opt.key)) or (not side and name==opt.shoulder) then
             message(now,"Key in use. Choose another")
             return
@@ -1567,7 +1945,7 @@ return function(api)
         if not l then return end
         if now>=l.deadline or edge(pc,"Escape") then
             opt.cancel()
-            message(now,l.shoulder and "Shoulder key unchanged" or "Menu key unchanged")
+            message(now,l.indoor and "Indoor key unchanged" or l.shoulder and "Shoulder key unchanged" or "Menu key unchanged")
             return "cancelled"
         end
         if l.next and now<l.next then return "waiting" end
@@ -1575,7 +1953,12 @@ return function(api)
         for _,name in ipairs(supported) do
             local down=edge(pc,name)
             if l.ready and down then
-                choose(name,now)
+                if l.indoor and name=="Delete" then
+                    opt.cancel()
+                    opt.indoorKey=nil
+                    message(now,"Indoor zoom key cleared")
+                    saveIndoor(now)
+                else choose(name,now) end
                 return "bound"
             end
         end
@@ -1589,6 +1972,7 @@ return function(api)
     end
     function opt.note(now,cursor)
         if opt.listening then
+            if opt.listening.indoor and not cursor then return "Press key / Del clears / Esc cancels" end
             return cursor and "Release Alt, then press a key" or "Press a key   /   Esc cancels"
         end
         if now<untilTime then return notice end
@@ -2009,13 +2393,14 @@ return function(api)
     end
     -- Grow the lead before the peak of a stride. Hold the high point briefly
     -- so alternating footfalls cannot pump the lens back and forth.
-    local function follow(r,v,now,speed,cursor)
+    local function follow(r,v,now,speed,cursor,radius)
         safe=false
         local base=call(r.pawn,"K2_GetActorLocation")
         local x,y,z
         if call(r.mesh,"GetBoneIndex",r.neck)==r.neckIdx then x,y,z=joint(r,r.neck,base) end
         local yaw=field(call(r.pawn,"K2_GetActorRotation"),"Yaw")
-        -- The regular full-shadow camera follows the viewing direction.
+        -- Show body looks out along the view. reverse view independently
+        -- anchors the lens to the pawn so a reverse look can see the face.
         local shadow=r.shadow and not face
         if shadow then yaw=v.yaw end
         r.facing=type(yaw)=="number" and math.abs(yaw)<=3600 and yaw or nil
@@ -2039,7 +2424,7 @@ return function(api)
             local hx,hy=joint(r,r.name,base,deep)
             if hx then r.headAhead=hx*c+hy*s end
         end
-        -- Existing pose tracking may continue on the same verified rig while
+        -- An existing reverse view may continue on the same verified rig while
         -- the cursor is up. Never start a new preview from the background.
         local tracking=(face or shadow) and (r.full or r.guarded)
         if not cursor or tracking then
@@ -2085,6 +2470,29 @@ return function(api)
                 r.extra,r.extraUntil=extra,now+.35
             end
         end
+        -- Only approach an already visible, measured caster. Trim the
+        -- neutral lead, never the head itself. An excursion, missing joint,
+        -- sprint or collision immediately asks the orbit to back out.
+        -- Keep the entry/guarded reveal and the separate reverse view unchanged.
+        r.inset=0
+        if shadow and r.full and x and x*x+y*y<16*16 and neck and r.headAhead
+            and math.abs(r.headAhead)<14 and r.rest and not r.excursion
+            and math.abs(z-r.rest)<10 and v.collision~="true" and type(v.pitch)=="number"
+            and r.reach and r.reach<=38 and (speed or 0)<220 then
+            local u=math.max(0,math.min(1,(-v.pitch-44)/36))
+            local spare=r.reach-math.max(18,neck+17,r.headAhead+17)
+            local slow=math.min(1,(220-(speed or 0))/120)
+            r.inset=math.max(0,math.min(spare,14*u*u*(3-2*u)*slow))
+        end
+        -- Use the last requested radius, not the measured distance, to
+        -- set the floor. A wall or a lunging head cannot lower its own
+        -- clearance check. Keep the smaller floor through the eased return.
+        local floor=24
+        if shadow and r.full and r.closeBase and radius and radius>=17 then
+            floor=math.max(14,math.min(24,24+radius-r.closeBase))
+        end
+        if r.inset>0 then r.closeBase=r.reach
+        elseif floor>=24 or (radius and radius>=28) then r.closeBase=nil end
         r.gate="off"
         if not (face or shadow) then return end
         deadline=deadline or now+1.6
@@ -2098,7 +2506,7 @@ return function(api)
             local ey=-v.back*math.sin(b)-v.lateral*math.cos(b)
             r.clearance=ex*c+ey*s-jointAhead
             if not (ex*ex+ey*ey<=78*78) then r.gate="range"
-            elseif not (r.clearance>=(r.full and 24 or math.max(34,26+(r.margin or 0)))) then r.gate="close"
+            elseif not (r.clearance>=(r.full and floor or math.max(34,26+(r.margin or 0)))) then r.gate="close"
             else r.gate="clear" end
         end
         -- Slot 4's roll can take both joints out of range for ~0.45 s.
@@ -2185,13 +2593,13 @@ return function(api)
         headPath=on and "full" or protect and "casting" or r.separate and "separate" or "bone"
         return true
     end
-    local function sample(changed,pawn,cursor,entry,now,speed,v)
+    local function sample(changed,pawn,cursor,entry,now,speed,v,radius)
         if showing then
             local m=held.mesh
             if changed[m]~=pawn or held.pawn~=pawn or not sameRig(held) then
                 return fallback("owner or rig changed")
             end
-            if wanted then follow(held,v,now,speed,cursor) end
+            if wanted then follow(held,v,now,speed,cursor,radius) end
             if held.waiting and wanted then
                 if field(m,"bHiddenInGame")~=true then return fallback("visibility changed") end
                 if not safe and (face or held.shadow) and not held.resumeBody then return true end
@@ -2248,9 +2656,11 @@ return function(api)
         end,
         status=status,sample=sample,finish=finish,eyeHeight=eyeHeight,
         forward=function()return showing and (face or held.shadow) end,
+        shadow=function()return showing and held.shadow and not face and held.full or false end,
+        casting=function()return showing and held.waiting and held.guarded and held.shadow or false end,
         offsets=function()
             if not showing then return 44,0,0 end
-            return held.reach or 44,held.extra or 0,held.lift or 0,held.facing
+            return (held.reach or 44)-(held.inset or 0),held.extra or 0,held.lift or 0,held.facing
         end,
         tracking=function()
             local path=not showing and "inactive" or face and "face" or held.separate and "separate"
@@ -2431,7 +2841,7 @@ return function(api)
     local function atEye(v,front,reach)
         -- The origin can still describe the underlying third-person shot.
         -- Check the final camera relative to the local pawn instead.
-        -- Only an already extended lens can use the extra bow clearance.
+        -- Only an already extended reverse view can use the extra bow clearance.
         local radius=active and front and reach and reach>62 and 78 or 64
         local extended=active and front and reach and reach>50 and v.back and v.lateral
             and v.back*v.back+v.lateral*v.lateral<=radius*radius
@@ -2440,7 +2850,7 @@ return function(api)
             and v.lateral and math.abs(v.lateral)<=(front and active and 53 or 20)))
             and v.rise and math.abs(v.rise-60)<=32
     end
-    local function sample(o,cursor,now,v)
+    local function sample(o,cursor,now,v,reach)
         if disabled then return end
         -- Cursor retention is a continuation only. Never start hiding a
         -- different pawn or acquire any new meshes while out of focus.
@@ -2463,7 +2873,7 @@ return function(api)
             end
         end
         if active then
-            local safe,ok=pcall(api.body.sample,changed,owner,cursor,entry,now,speed,v)
+            local safe,ok=pcall(api.body.sample,changed,owner,cursor,entry,now,speed,v,reach)
             if not safe or not ok then leave("body guard") end
             return speed
         end
@@ -2779,7 +3189,7 @@ return function(api)
     -- Optional extra travel is confined to the exploration request. Keep
     -- the original FOV at both ends, including in rooms with a fixed lens.
     local function bounds(room)
-        if api.controls.extended then return room and 90 or 80,room and 300 or 1000 end
+        if api.controls.extended then return room and 90 or 80,room and not api.wideIndoor and 300 or 1000 end
         return room and 120 or 100,room and 180 or 800
     end
     local function fov(length,room)
@@ -2801,6 +3211,10 @@ return function(api)
         for _=1,math.abs(steps) do
             local far=length>200 or (length==200 and direction>0)
             local unit=(room and 2 or far and 20 or 10)*2^(level-1)
+            if room and max>300 and (length>300 or (length==300 and direction>0)) then
+                unit=20*2^(level-1)
+                origin=300
+            else origin=room and 120 or 200 end
             local position=(length-origin)/unit
             local nextIndex=direction>0 and math.floor(position+.0001)+1 or math.ceil(position-.0001)-1
             length=math.max(min,math.min(max,origin+nextIndex*unit))
@@ -2816,7 +3230,8 @@ return function(api)
             local lo,hi=bounds(room)
             local stops=room and {lo,100,110} or {lo,90}
             for i=0,wide do stops[#stops+1]=distance(i,room) end
-            for x=room and 190 or 850,hi,room and 10 or 50 do stops[#stops+1]=x end
+            for x=room and 190 or 850,room and math.min(hi,300) or hi,room and 10 or 50 do stops[#stops+1]=x end
+            if room then for x=350,hi,50 do stops[#stops+1]=x end end
             local x=shot.length
             for _=1,math.abs(steps) do
                 if steps>0 then
@@ -2863,17 +3278,19 @@ api.zoom=makeZoom()(api)
 local function makeMemory()
 -- Persist only two on-foot arm lengths, in hundredths. A character, camera
 -- handle, pivot, FOV or a shortened wall distance never belongs in this file.
-return function(api)
+return function(api,preview)
     local file,tag="DragoHorse_CameraPlusZoom.txt","DragoHorse_CameraPlusZoom"
     local m={}
     local saved,pending={},{}
     local loaded,dirty,candidate
     local area,switched,resume,fast
+    local normalIndoor,sessionIndoor
     local returns,doors,parties,lastPath=0,0,0,"none"
     local rechecks=0
     local state,writes,restores="default",0,0
     local last="idle"
     local function read()
+        if preview then return "CZ1 80000 18000" end
         local dir=api.field(api.field(api.field(_SP,"PathUtil"),"DirectoryType"),"Saved")
         if not dir then return end
         local data=api.call(_SP.LoadManager,"LoadFileToString",file,tag,dir)
@@ -2906,16 +3323,42 @@ return function(api)
         state="loaded"
     end
     local function save(a,b)
+        if preview then saved[false],saved[true]=a,b;return end
         if saved[false]==a and saved[true]==b then last="unchanged";return end
-        local data=("CZ1 %d %d"):format(a or 0,b or 0)
+        -- Even an outdoor wheel event during a map handoff must write
+        -- only the regular indoor slot to disk.
+        local diskIndoor=b
+        if api.wideIndoor then diskIndoor=normalIndoor end
+        local data=("CZ1 %d %d"):format(a or 0,diskIndoor or 0)
         local ok,done=pcall(api.write,file,data)
         if ok and done and read()==data then
             saved[false],saved[true],state,writes=a,b,"saved",writes+1
             last="verified"
         else state,last="save unavailable","write failed" end
     end
+    -- Use a separate volatile indoor slot when expanded zoom is enabled.
+    -- Never decode or serialize an extended quest distance as a normal room.
+    function m.indoorRange(active)
+        active=active==true
+        if active==(api.wideIndoor==true) then return end
+        load()
+        if active then
+            normalIndoor=saved[true]
+            saved[true]=sessionIndoor or normalIndoor
+        else
+            sessionIndoor,saved[true]=saved[true],normalIndoor
+        end
+        api.wideIndoor=active
+        pending[true]=saved[true]
+        if resume and resume.room then resume=nil end
+        if dirty and dirty.room~=false then dirty=nil end
+        if fast and fast.room then fast=nil end
+        candidate=nil
+    end
     function m.restrict()
         if api.controls.extended then return end
+        m.indoorRange(false)
+        sessionIndoor=nil
         local function trim(room)
             local lo,hi=api.zoom.bounds(room)
             local function clamp(x) return x and math.min(hi*100,math.max(lo*100,x)) end
@@ -2996,13 +3439,13 @@ return function(api)
         if fast and (dirty or now-fast.start>1.5) then fast=nil end
         area,switched,resume=room,false,nil
     end
-    function m.take(room,now,shot)
+    function m.take(room,now,shot,framing)
         if not m.quick(room) then return end
         local goal,path=pending[room],fast.path
         if fast.passive then
             local stop=api.zoom.native(shot,room)
             if not stop then return end
-            if math.abs(goal-stop*100)<=1 then
+            if math.abs(goal-stop*100)<=1 and not framing then
                 fast,pending[room],candidate,state=nil,nil,nil,"matched"
                 return
             end
@@ -3025,7 +3468,7 @@ return function(api)
     end
     function m.active(now,body,v)
         load()
-        -- Survey 24 timed out while a native 553.6 stop was still at
+        -- prior testing timed out while a native 553.6 stop was still at
         -- 553.3. Keep the two matching samples, including the FOV check.
         if dirty and now-dirty.time>(dirty.tracking and 5 or 2.1) then
             local why=last
@@ -3040,7 +3483,7 @@ return function(api)
             if track and (dirty or switched or area~=false or pending[false])
                 and math.abs(v.fov-api.zoom.fov(body.length,false))<=.4 then return true end
             if track and (dirty or switched or area~=true or pending[true])
-                and body.length<=300.1 and math.abs(v.fov-80)<=.4 then return true end
+                and body.length<=(api.wideIndoor and 1000.1 or 300.1) and math.abs(v.fov-80)<=.4 then return true end
         end
         candidate=nil
     end
@@ -3073,7 +3516,9 @@ return function(api)
         candidate=nil
         if dirty then
             dirty=nil
-            if room then save(saved[false],value) else save(value,saved[true]) end
+            if room and api.wideIndoor then
+                saved[true],last=value,"Indoor session"
+            elseif room then save(saved[false],value) else save(value,saved[true]) end
             return
         end
         local goal=pending[room]
@@ -3098,6 +3543,28 @@ local function makeMode()
 -- flags or zoom maps. A wheel return may need a separate third-person shot.
 return function(api)
     local call,field,near=api.call,api.field,api.near
+    -- Let the current game preset supply rotation lag (including after
+    -- RMB or Esc). Do this on the final struct, after all bone edits.
+    -- Only touch the override switch. Flight can use a different speed.
+    local lag={cleared=0,off=0,missing=0,failed=0}
+    local function clearRotationOverride(cfg,b)
+        b.bEnableRotLagOverride=false
+        cfg.BoneOverrideConfig=b
+        return field(cfg.BoneOverrideConfig,"bEnableRotLagOverride")==false
+    end
+    local function submit(sys,ep,tag,cfg)
+        local b=cfg.BoneOverrideConfig
+        local flag=field(b,"bEnableRotLagOverride")
+        if flag==true then
+            local ok,cleared=pcall(clearRotationOverride,cfg,b)
+            if ok and cleared then lag.cleared=lag.cleared+1
+            else lag.failed=lag.failed+1 end
+        elseif flag==false then lag.off=lag.off+1
+        else lag.missing=lag.missing+1 end
+        -- An optional binding failure must not break the existing camera
+        -- request or cause a second handle to be submitted.
+        return sys:EnableStateEntryPointModify(ep,tag,cfg,0)
+    end
     local wheelExit=true
     local dial
     local tuning={close=0,custom=0,shoulder=0}
@@ -3106,7 +3573,7 @@ return function(api)
     local shoulder={wanted=false,starts=0,stops=0,last="centered"}
     local crossing={kept=0,restarts=0,resumed=0,last="none"}
     local party={attempts=0,confirmed=0}
-    local handoff={lift=0,ride=0,eye=0,swap=0,mount=0,dismount=0,settled=0,deferred=0}
+    local handoff={waited=0,retried=0,native=0,lift=0,ride=0,eye=0,swap=0,mount=0,dismount=0,settled=0,deferred=0}
     local mountZoom={moving=0,clamps=0,inward=0,outward=0}
     local dismount={waits=0,direct=0,expired=0}
     local blends={wheel=0,shoulder=0,frames=0,manual=0,lag=0,lost=0}
@@ -3143,7 +3610,12 @@ return function(api)
     local function smooth(blend,now,seconds)
         -- Count visible time only. A long background frame or delayed
         -- camera response must never jump directly to the destination.
-        local dt=math.max(0,math.min(.05,now-blend.last))
+        -- At low tick rates a close bench return took just nine changes.
+        -- Budget extra steps for close portraits and late native doors.
+        local interval=now-blend.last
+        local limit=blend.portrait and .026 or .05
+        if blend.paced then limit=math.max(.022,math.min(.04,.18*interval)) end
+        local dt=math.max(0,math.min(limit,interval))
         blend.time=(blend.time or 0)+dt
         blend.last=now
         local list=blend.strokes
@@ -3222,6 +3694,32 @@ return function(api)
             zoom.state=why
         end
     end
+    -- During a handoff, the proxy can report a fraction of our shoulder on
+    -- the outgoing socket and the rest on the horizontal world target.
+    -- Snapshot only a proven decomposition, immediately before Stop. An
+    -- arbitrary nonzero target (including one on the wrong axis) is foreign.
+    local function blendReading(r)
+        if not (r.transit or r.bridge or r.horizontal) or r.offset==0 or r.offset~=offset()
+            or r.applied==0 or r.applied~=api.controls.lift or not r.liftX or not r.liftY
+            or r.system~=r.context.sys or not r.probeFov then return end
+        local b=field(field(r.system,"CoreModule"),"OriginCameraBoneInfo")
+        local t=field(b,"TargetOffset")
+        local x,y,z=field(t,"X"),field(t,"Y"),field(t,"Z")
+        local side=field(field(b,"SocketOffset"),"Y")
+        if type(x)~="number" or type(y)~="number" or type(z)~="number" or type(side)~="number" then return end
+        local scale=1
+        if r.transit and r.context.mode=="mount" and r.probeFov>90 and r.probeFov<=105 then
+            scale=1-(r.probeFov-90)/30
+            local length=field(b,"SpringArmLength")
+            if r.rideArm and (type(length)~="number" or
+                math.abs(length-mix(800,r.rideArm,scale))>2) then return end
+        end
+        local part=scale-side/r.offset
+        if part>=-.0001 and part<=scale+.0001 and math.abs(x-r.liftX*part)<.01
+            and math.abs(y-r.liftY*part)<.01 and math.abs(z-r.applied*scale)<.01 then
+            return {x=x,y=y,z=z}
+        end
+    end
     local function release()
         local r=owned
         if not r or not r.stopping or blocked then return end
@@ -3233,11 +3731,14 @@ return function(api)
             return
         end
         r.tries=r.tries+1
+        local proof=r.tries==1 and (r.rideProof or blendReading(r))
         if call(r.system,"StopStateEntryPointModify",r.handle)==true then
             -- The proxy can still report our final target until next tick.
-            -- Only its exact value may be reused on this same sample.
             if r.applied and r.applied~=0 and r.context.sys==r.system and r.tries==1 then
-                r.context.releasedLift={x=r.liftX,y=r.liftY,z=r.applied}
+                r.context.releasedLift={x=r.liftX,y=r.liftY,z=r.applied,proof=proof,
+                    transit=r.transit,rideSide=r.frame and r.confirmed and r.context.mode=="mount" and r.offset,
+                    rideArm=r.frame and r.confirmed and r.context.mode=="mount" and r.rideArm,
+                    groundScale=r.groundScale,startArm=r.startArm}
             end
             owned=nil
             if r.side then shoulder.stops=shoulder.stops+1
@@ -3380,8 +3881,9 @@ return function(api)
         if not side then b.SpringArmLength=length end
         -- During a handoff the character height may still be blending.
         -- An arm-only request lets both native offsets finish independently.
-        local free=shot and shot.natural and not side and amount==0
+        local free=shot and shot.natural and not shot.restoreZ and not side and amount==0
             and type(field(b,"bSocketOffsetOverride"))=="boolean"
+        if shot and shot.requireFree and not free then return end
         if free then actor=nil end
         b.bActorOffsetOverride=not shot or actor~=nil
         if not shot then b.ActorOffset=UE.FVector(0,0,eyeHeight)
@@ -3435,10 +3937,44 @@ return function(api)
     -- freezes the incoming character's partially blended height. All three
     -- on-foot presets have a separate, zero TargetOffset. Only borrow it
     -- if it is still neutral and its own override flag round-trips.
-    local function horizontalConfig(o,yaw)
+    local function neutralTarget(t)
+        return t and type(field(t,"X"))=="number" and type(field(t,"Y"))=="number"
+            and type(field(t,"Z"))=="number" and matches(t,0,0) and math.abs(t.Z)<=.001
+    end
+    local function releasedTarget(o,t)
+        local old=o.releasedLift
+        if not old or not t or type(field(t,"X"))~="number" or type(field(t,"Y"))~="number"
+            or type(field(t,"Z"))~="number" then return false end
+        if matches(t,old.x,old.y) and math.abs(t.Z-old.z)<=.001 then return true end
+        local p=old.proof
+        if p and old.z==api.controls.lift and matches(t,p.x,p.y) and math.abs(t.Z-p.z)<.001 then
+            if not p.used then
+                api.blendProofs=(api.blendProofs or 0)+1
+                if p.start then api.quickMounts=(api.quickMounts or 0)+1 end
+                p.used=true
+            end
+            return true
+        end
+        -- Only our own just-released horizontal handoff can leave this
+        -- sub-millimetre blend residue. Keep neutral and party tests strict.
+        if old.transit and old.z==api.controls.lift then
+            return math.abs(t.X-old.x)<.05 and math.abs(t.Y-old.y)<.05 and math.abs(t.Z-old.z)<.05
+        end
+        -- On the first moving landing sample the outgoing socket AND
+        -- target follow the same speed curve. Require both witnesses.
+        local k=old.speedScale
+        return k and matches(t,0,0) and old.x==0 and old.y==0 and math.abs(t.Z-old.z*k)<.05
+    end
+    local function horizontalConfig(o,yaw,current)
         local origin=field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo")
         local target=field(origin,"TargetOffset")
-        if not target or not matches(target,0,0) or math.abs(target.Z)>.001 then return end
+        local ours=current and current==owned and current.context==o and current.system==o.sys
+            and current.confirmed and current.applied~=0 and current.applied==api.controls.lift
+            and current.offset==offset() and not current.stopping and target
+            and type(field(target,"X"))=="number" and type(field(target,"Y"))=="number"
+            and type(field(target,"Z"))=="number" and matches(target,current.liftX,current.liftY)
+            and math.abs(target.Z-current.applied)<.001
+        if not (ours or neutralTarget(target) or releasedTarget(o,target)) then return end
         local cfg=UE.FSPCameraStateOverrideConfig()
         local b=cfg.BoneOverrideConfig
         if type(field(b,"bTargetOffsetOverride"))~="boolean" then return end
@@ -3463,7 +3999,7 @@ return function(api)
     -- camera to an animated head, inherit its roll, or change aim.
     local nudges,retired,maxShift=0,0,0
     local basis="idle"
-    local function lean(o,r,v,now)
+    local function lean(o,r,v,now,cursor,arm)
         if r.noLean then return end
         local pitch,yaw=angle(v.pitch),angle(v.yaw)
         if not pitch or not yaw then return end
@@ -3494,7 +4030,7 @@ return function(api)
         -- Follow the outside of a turn. A straight interpolation between
         -- opposite facing directions would travel through the head.
         local radius=math.sqrt(px*px+py*py)
-        local orbit=face and radius>=29
+        local orbit=face and (radius>=29 or (api.body.shadow() and radius>=17))
         if orbit then
             -- Older Lua runtimes ignore atan's second argument. Keep the
             -- quadrant on either side of the -180/180 degree boundary.
@@ -3510,7 +4046,15 @@ return function(api)
         local dx,dy=x-px,y-py
         local dz=z-pz
         local gap=math.sqrt(dx*dx+dy*dy)
-        if (gap<.0001 and math.abs(dz)<.0001) or dt==0 then return end
+        -- S.T.A.T.S. can reset TargetOffset after the room flag changes,
+        -- even when the arm stays at eye distance. Check stationary eyes too.
+        local age=r.crossed and now-r.crossed
+        local late=age and age>1.25 and r.runUntil and now<=r.runUntil
+        local crossingEye=age and (age<=1.25 or late) and api.body.shown()
+            and r.confirmed and r.system==o.sys and not r.stopping and not r.notch and not r.menuExit
+            and (px~=0 or py~=0 or pz~=0)
+        local unchanged=gap<.0001 and math.abs(dz)<.0001
+        if (unchanged and not crossingEye) or dt==0 then return end
         -- Filter horizontal motion together, including the return to zero.
         -- No discontinuity at yaw wrap, no change to the user's aim. Only
         -- replace a confirmed request while moving, and bound a late frame.
@@ -3524,14 +4068,60 @@ return function(api)
         end
         if moving or math.abs(dz)>.035 then r.leanUntil=now+.13 end
         local shifted=x~=0 or y~=0 or z~=0
+        local resetEye,bridge=false,false
+        local repairs=(late and r.lateRepairs or r.repairs) or 0
         local ok,cfg=pcall(function()
             local target=field(field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo"),"TargetOffset")
             if not target or not matches(target,px,py) or math.abs(target.Z-pz)>.001 then
-                -- A direct swap can expose the outgoing eye's offset while
-                -- the new pawn blends in. Wait for neutral without writing
-                -- through an unknown target or inheriting the old rig.
-                if r.party and not r.leanX and now-r.started<1.10 then return false end
-                return
+                -- A swap or a room change can expose the outgoing eye's
+                -- offset while the proxy settles. Wait for neutral without
+                -- inheriting a stale target or writing over it.
+                if (r.party or r.reentry) and not r.leanX and now-r.started<1.10 then return false end
+                -- Only consider a blend on the same confirmed doorway eye.
+                if not crossingEye or not target then return end
+                local a=math.rad(v.yaw)
+                local ex=-v.back*math.cos(a)+v.lateral*math.sin(a)
+                local ey=-v.back*math.sin(a)-v.lateral*math.cos(a)
+                local aligned=arm and math.abs(arm-1)<.01 and radius>=17
+                    and (ex-px)^2+(ey-py)^2<=16 and math.abs(v.fov-90)<1
+                if not matches(target,0,0) or math.abs(target.Z)>.001 then
+                    r.blendSince=r.blendSince or now
+                    -- All three S.T.A.T.S. crossings still had a one-unit
+                    -- arm and the requested world-space lead at the instant
+                    -- the old timeout released the eye. Check the rendered
+                    -- lens before replacing our own handle during the blend.
+                    if aligned and not cursor and repairs<2 then
+                        if now-r.blendSince<.08 then return false end
+                        if r.repairedAt and now-r.repairedAt<.12 then return false end
+                        bridge=true
+                    else
+                        -- The released camera is what makes the third-person
+                        -- flash. At both observed failures the lens was still
+                        -- within one unit of our lead. Keep that same handle
+                        -- through the rest of the bounded crossing, without
+                        -- writing a third replacement into a moving pivot.
+                        if aligned and not cursor and repairs>=2 then
+                            if not r.alignedHold then
+                                api.eyeHolds=(api.eyeHolds or 0)+1
+                                r.alignedHold=true
+                            end
+                            return false
+                        end
+                        if now-r.blendSince<.20 then return false end
+                        return
+                    end
+                end
+                -- A neutral readback can arrive one tick before the late
+                -- window. Honor the existing replacement cooldown first.
+                if r.repairedAt and now-r.repairedAt<.12 then return false end
+                if repairs>=2 then
+                    if aligned and not cursor then return false end
+                    return
+                end
+                resetEye=true
+            else
+                r.blendSince=nil
+                if unchanged then return true end
             end
             local c=config(look.limits=="inherited")
             local b=c.BoneOverrideConfig
@@ -3543,6 +4133,7 @@ return function(api)
             if b.bTargetOffsetOverride==shifted and matches(b.TargetOffset,x,y)
                 and math.abs(b.TargetOffset.Z-z)<.001 then return c end
         end)
+        if ok and cfg==true then return end
         if ok and cfg==false then
             if not r.waited then handoff.eye=handoff.eye+1;r.waited=true end
             return
@@ -3551,6 +4142,11 @@ return function(api)
             r.noLean=true
             -- A live shift must not remain pinned after an unexpected
             -- change in target ownership or a failed vector round trip.
+            if crossingEye and r.blendSince and now-r.blendSince>=.20 and not cursor then
+                -- A non-neutral blend never grants permission to replace the
+                -- pivot. Release and use the normal validated room recovery.
+                return "room"
+            end
             if px~=0 or py~=0 or pz~=0 then exit("eye adjustment lost") end
             return
         end
@@ -3562,14 +4158,21 @@ return function(api)
             return
         end
         retired=retired+1
-        local success,h=pcall(function()
-            return r.system:EnableStateEntryPointModify(r.ep,r.tag,cfg,0)
-        end)
+        local success,h=pcall(submit,r.system,r.ep,r.tag,cfg)
         if not success or (type(h)~="table" and type(h)~="userdata") then
             owned=nil
             near.leave("eye adjustment rejected")
             if success then lock("no release handle") else unavailable("eye adjustment rejected") end
             return
+        end
+        if resetEye then
+            r.repairedAt,r.blendSince=now,nil
+            if late then
+                r.lateRepairs=repairs+1
+                api.lateRepairs=(api.lateRepairs or 0)+1
+            else r.repairs=repairs+1 end
+            api.eyeRepairs=(api.eyeRepairs or 0)+1
+            if bridge then api.eyeBridges=(api.eyeBridges or 0)+1 end
         end
         r.handle,r.leanX,r.leanY,r.leanZ=h,x,y,z
         maxShift=math.max(maxShift,math.sqrt((x-px)^2+(y-py)^2+(z-pz)^2))
@@ -3579,13 +4182,23 @@ return function(api)
     -- shot. Preserve any horizontal handoff already in this same request.
     -- A non-neutral game target belongs to another camera. Leave it alone.
     local liftState,rideState="default","idle"
-    local function withLift(o,cfg,n)
+    -- The camera proxy can still publish the last eye pose immediately
+    -- after a successful stop. Accept only the three values we submitted,
+    -- on the same camera and only within the call that released that eye.
+    local function eyeTarget(o,t,r)
+        return t and r and r.confirmed and r.context==o and r.system==o.sys and not r.noLean
+            and r.leanX and r.leanY and r.leanZ and type(field(t,"X"))=="number"
+            and type(field(t,"Y"))=="number" and type(field(t,"Z"))=="number"
+            and matches(t,r.leanX,r.leanY) and math.abs(t.Z-r.leanZ)<.001
+    end
+    local function withLift(o,cfg,n,eye)
         local origin=field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo")
         local t=field(origin,"TargetOffset")
         if not t then return end
-        if not (matches(t,0,0) and math.abs(t.Z)<=.001) then
-            local old=o.releasedLift
-            if not (old and matches(t,old.x,old.y) and math.abs(t.Z-old.z)<=.001) then return end
+        if not neutralTarget(t) then
+            if eyeTarget(o,t,eye) then
+                api.eyeCarry=(api.eyeCarry or 0)+1
+            elseif not releasedTarget(o,t) then return end
             handoff.lift=handoff.lift+1
         end
         local b=cfg.BoneOverrideConfig
@@ -3611,7 +4224,7 @@ return function(api)
             and b.bCameraFOVOverride==false and b.bSpringArmLengthOverride==false
             and b.bYawLimitOverride==false and b.bPitchLimitOverride==false then return cfg end
     end
-    local function request(o,now,indoor,shot,correction,carried,side,prepared)
+    local function request(o,now,indoor,shot,correction,carried,side,prepared,resuming,eye)
         local sys=o.sys
         local rideArm=side and (o.saddle or o.mode=="mount") and o.rideArm or nil
         local function reject(why)
@@ -3635,12 +4248,22 @@ return function(api)
         local target=(correction or side) and shot or nil
         if correction and returning and returning.natural then shot.natural=true end
         local amount=(target or prepared) and offset() or 0
+        -- During a resume the offsets travel with the lens. The slider
+        -- values stay unchanged and never contain an intermediate pose.
+        local ramp=correction and returning and returning.ramp
+        if ramp then amount=mix(ramp.side,amount,ramp.u) end
         if not correction and not side then
             -- Recheck the resting height on every entry. Show body applies
             -- its small pose adjustments separately from this reference.
-            local measured,z,source=pcall(api.body.eyeHeight,o.pawn)
-            if measured then eyeHeight,eyeSource=z,source
-            else eyeHeight,eyeSource=60,"default" end
+            -- A doorway restart retains the same guarded context and pawn.
+            -- Do not recalibrate from a crouched running pose.
+            if resuming and resuming.context==o and resuming.system==o.sys and resuming.height then
+                eyeHeight,eyeSource=resuming.height,resuming.source
+            else
+                local measured,z,source=pcall(api.body.eyeHeight,o.pawn)
+                if measured then eyeHeight,eyeSource=z,source
+                else eyeHeight,eyeSource=60,"default" end
+            end
         end
         local ok,cfg,limits=true,prepared
         if not cfg then ok,cfg,limits=pcall(config,false,target,side,amount) end
@@ -3649,9 +4272,10 @@ return function(api)
         if not ok or not cfg then ok,cfg,limits=pcall(config,true,target,side,amount) end
         if not ok or not cfg then return reject("config binding") end
         local lift=(correction or side) and api.controls.lift or 0
+        if ramp then lift=mix(ramp.z,lift,ramp.u) end
         local applied,liftX,liftY=0
         if lift~=0 then
-            local ready,acceptedLift,x,y=pcall(withLift,o,cfg,lift)
+            local ready,acceptedLift,x,y=pcall(withLift,o,cfg,lift,eye)
             if ready and acceptedLift then
                 liftX,liftY=x,y
                 applied,liftState=lift,"requested"
@@ -3680,9 +4304,7 @@ return function(api)
         end
         if not correction and not side then attempts=attempts+1 end
         -- Lowest tag and priority. Do not compete with skill or film cameras.
-        local success,handle=pcall(function()
-            return sys:EnableStateEntryPointModify(ep,tag,cfg,0)
-        end)
+        local success,handle=pcall(submit,sys,ep,tag,cfg)
         if not success then return reject("request rejected") end
         if type(handle)~="userdata" and type(handle)~="table" then
             failures=failures+1
@@ -3784,7 +4406,7 @@ return function(api)
     local function trackWheel(t,delta)
         -- Count even the pulses that leave the displayed close-up at 100.
         -- Only an isolated last step with native drift already beyond the
-        -- penultimate stop qualifies for the short Survey 13 handoff.
+        -- penultimate stop qualifies for the short handoff.
         t.quick=not t.scrolled and t.remaining==0 and delta==1 and t.shot.length>=727.18
         t.scrolled=true
         countTravel(t,delta)
@@ -3805,18 +4427,60 @@ return function(api)
     end
     local function shoulderReturn(o,r,now,indoor,why)
         local shot=r.shot
+        local origin=field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo")
+        local arm=field(origin,"SpringArmLength")
+        local eye=type(arm)=="number" and math.abs(arm-1)<.01
+            and eyeTarget(o,field(origin,"TargetOffset"),r) and r
         back(why,now)
-        if owned or blocked or (not shoulder.wanted and not r.carried) then return end
+        if owned or blocked then return end
+        -- First person can exit twice on the same pawn.
+        -- Give each verified exit its own single neutral-target retry.
+        if r.confirmed and r.context==o and r.system==o.sys and r.tries==1 then
+            o.repairedLift=nil
+            if returning then returning.eyeExit=now end
+        else eye=nil end
+        -- A seamless round trip can keep the room shot but lose its
+        -- correction handle. Restore it on this validated eye sample,
+        -- before the native 180 stop can be displayed for half a second.
+        if r.roomReturn then
+            if not shot or math.abs(shot.length-r.roomReturn)>.01 then
+                -- StopStateEntryPointModify may return before the engine
+                -- publishes the room pivot. On that tick submit only the
+                -- saved arm and room FOV. Never apply the eye's offsets.
+                local origin=field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo")
+                local n=field(origin,"SpringArmLength")
+                if type(n)~="number" then return end
+                local eye=math.abs(n-1)<.01
+                if not eye and not (n>=119.9 and n<=180.1) then return end
+                if eye and (shoulder.wanted or api.controls.lift~=0) then return end
+                local z=field(origin,"SocketOffset")
+                local x,y,h=field(z,"X"),field(z,"Y"),field(z,"Z")
+                if type(x)~="number" or type(y)~="number" or type(h)~="number"
+                    or not (math.abs(x)<.5 and math.abs(y)<.5 and math.abs(h)<100) then return end
+                shot={length=r.roomReturn,fov=api.zoom.fov(r.roomReturn,true),x=x,y=0,z=h,
+                      natural=true,requireFree=eye}
+                returning={context=o,system=o.sys,shot=shot,anchor=shot,started=now,
+                           indoor=true,allow=true,natural=true}
+                zoom.state,zoom.saved,zoom.current,zoom.drift="checking",shot.length,nil,nil
+            end
+            request(o,now,true,shot,true,nil,nil,nil,nil,eye)
+            if owned and owned.correction then
+                api.memory.enterEye(true)
+                api.roomReturns=(api.roomReturns or 0)+1
+            end
+            return
+        end
+        if not shoulder.wanted and not r.carried then return end
         if why=="menu" and shoulder.wanted then tuning.shoulder=tuning.shoulder+1 end
         if returning and r.carried then
             checkWideReturn(returning)
-            request(o,now,indoor,shot,true)
+            request(o,now,indoor,shot,true,nil,nil,nil,nil,eye)
             if why=="wheel" and shoulder.wanted and owned and owned.correction then
                 sideStats.held=sideStats.held+1
             end
         else
             endReturn("shoulder")
-            if shot then request(o,now,indoor,{x=shot.x,z=shot.z},false,false,true)
+            if shot then request(o,now,indoor,{x=shot.x,z=shot.z},false,false,true,nil,nil,eye)
             else resumeShoulder(o,now,indoor) end
             if why=="wheel" and owned and owned.side then
                 -- Verify the native zoom on the next shoulder sample. Do
@@ -3852,13 +4516,53 @@ return function(api)
     -- Only a correction uses this path. Keep the requested stop separate
     -- from the last displayed shot so reversals start at the current lens.
     -- The normal game zoom, wall probes and camera presets are untouched.
+    -- The horizontal target carries the shoulder while the new pawn or
+    -- room owns pivot height. Include the arm and FOV in the same handle
+    -- so the stock indoor or outdoor stop cannot appear between requests.
+    local function requestShot(o,t,now,shot)
+        if t.restoreZ then
+            -- Restore only the socket on the original standing camera.
+            -- Leave the current actor offset entirely under game control.
+            shot.restoreZ,shot.actor=true,nil
+        end
+        local yaw=t.swapYaw or t.doorYaw
+        t.swapYaw=nil
+        if yaw and shoulder.wanted and not o.targetMiss then
+            local ok,cfg=pcall(function()
+                local c=horizontalConfig(o,yaw)
+                if not c then return end
+                local b=c.BoneOverrideConfig
+                b.bSpringArmLengthOverride,b.bCameraFOVOverride=true,true
+                b.SpringArmLength,b.CameraFOV=shot.length,shot.fov
+                c.BoneOverrideConfig=b
+                b=c.BoneOverrideConfig
+                if b.bSpringArmLengthOverride and b.bCameraFOVOverride and b.bTargetOffsetOverride
+                    and not b.bSocketOffsetOverride and not b.bActorOffsetOverride
+                    and math.abs(b.SpringArmLength-shot.length)<.01 and math.abs(b.CameraFOV-shot.fov)<.01 then
+                    return c
+                end
+            end)
+            if ok and cfg then
+                request(o,now,t.indoor,shot,true,false,false,cfg)
+                if owned then
+                    owned.bridge=angle(yaw)
+                    if t.doorYaw then
+                        if not t.converted then doors.converted=doors.converted+1;t.converted=true end
+                    else handoff.swap=handoff.swap+1 end
+                end
+                return
+            end
+        end
+        t.doorYaw=nil
+        request(o,now,t.indoor,shot,true)
+    end
     local function step(o,t,now)
         if t.target==false then return exit("next scroll") end
         local goal,wide=t.target or t.shot,t.wide
         t.target,t.wide=nil,nil
         if goal~=t.shot then
             t.landing,t.landed=nil,nil
-            if not t.indoor then
+            if not t.indoor and not (t.restoreZ and t.path=="door") then
                 local a=t.anchor
                 local target=o.wideSystem==o.sys and o.widePose
                 if target and a.length<799.99 then
@@ -3897,6 +4601,13 @@ return function(api)
         local b=t.blend
         if b then
             local u=smooth(b,now,b.duration)
+            -- From a close portrait even a small arm change looks large.
+            -- Ease the initial part of the same curve on every axis.
+            if b.portrait and b.delta>0 then u=.5*u*(1+u) end
+            if t.ramp then
+                t.ramp.u=u
+                if u>=1 then t.ramp=nil end
+            end
             if u<1 then
                 zoom.state="blending"
                 if u==0 then return end
@@ -3921,20 +4632,25 @@ return function(api)
         returning=t
         zoom.current=nil
         blends.frames=blends.frames+1
-        request(o,now,t.indoor,shot,true)
+        requestShot(o,t,now,shot)
     end
-    -- Survey 28 recorded a second, engine-driven interpolation across
+    -- prior testing recorded a second, engine-driven interpolation across
     -- doorways. For example, an arm request of 972 from 1000 first read
     -- 999.4. The FOV advanced by the same fraction. Dropping that handle
     -- after 150 ms let the engine finish at 180 before restoring 300.
     -- Recognize two samples of partial progress on the same request,
-    -- then give the native blend its final destination exactly once.
+    -- then choose a single early handoff or paced steps for late samples.
     local nativeDoors,menuReturns=0,0
     local function nativeDoor(o,t,body,v,now)
         local origin=t.departure
+        local raised=t.doorYaw and owned and owned.bridge and owned.offset==offset()
+            and owned.offset~=0 and owned.applied==api.controls.lift and v.lateral
+            and math.abs(v.lateral+owned.offset)<2 and body.y/owned.offset>=-.01
+            and body.y/owned.offset<=1.01
         if not origin or t.path~="door" or not t.restore or not owned or not owned.correction
-            or owned.offset~=0 or shoulder.wanted or v.collision=="true" or not v.back or not v.rise
-            or near.atEye(v) or math.abs(body.y)>.5 or math.abs(body.x)>.5 or math.abs(body.z)>=100
+            or (not raised and (owned.offset~=0 or shoulder.wanted or math.abs(body.y)>.5))
+            or v.collision=="true" or not v.back or not v.rise
+            or near.atEye(v) or math.abs(body.x)>.5 or math.abs(body.z)>=100
             or type(v.fov)~="number" or v.fov<55 or v.fov>95 then return end
         local target=owned.shot
         local span=target.length-origin.length
@@ -3947,13 +4663,32 @@ return function(api)
             if u>t.native+.0001 then t.native,t.advanced=u,now end
             return now-t.advanced<.24
         end
-        if not t.blend or now-t.entry>.60 or u<=0 or u>=.90
+        -- The requested blend may start several slow frames after the
+        -- threshold. Time the two matching observations from that request.
+        if not t.blend or now-owned.started>.82 or u<=0 or u>=1
             or math.abs(v.fov-mix(origin.fov,target.fov,u))>.20 then return end
+        if t.blend.paced then
+            if now-t.entry>2.25 or u<=t.fraction+.0001 then return end
+            t.fraction,t.miss=u,nil
+            step(o,t,now)
+            return true
+        end
+        if now-t.entry>1.40 or (u>=.90 and not t.probe) then return end
         if t.probe~=target then
             t.probe,t.fraction=target,u
-            return
+            return true
         end
         if u<=t.fraction+.0001 then return end
+        -- A late promotion straight to the endpoint multiplies the arm
+        -- change by the accumulated native fraction. Continue in measured
+        -- steps instead. Stop advancing on a stall, reversal or FOV mismatch.
+        if u>.12 or now-t.entry>.40 then
+            t.blend.paced,t.fraction,t.miss=true,u,nil
+            api.pacedDoors=(api.pacedDoors or 0)+1
+            nativeDoors=nativeDoors+1
+            step(o,t,now)
+            return true
+        end
         exit("next scroll")
         if owned or blocked then return true end
         t.native,t.advanced,t.started=0,now,now
@@ -3961,7 +4696,7 @@ return function(api)
         returning=t
         nativeDoors=nativeDoors+1
         zoom.current=nil
-        request(o,now,t.indoor,t.shot,true)
+        requestShot(o,t,now,t.shot)
         return true
     end
     -- Alt permits verification but no new requests. Apply the latest
@@ -3979,6 +4714,25 @@ return function(api)
         zoom.current=body.length
         local match=math.abs(delta)<.01 and type(v.fov)=="number" and math.abs(v.fov-expected.fov)<.25
         if owned then
+            -- A focus lens can interpolate back to an existing exploration
+            -- endpoint. Do not compare the intermediate view to a final stop
+            -- and then start a second zoom. Never refresh a handle in UI.
+            if t.rejoin then
+                if match or cursor or t.target or t.blend or v.collision=="true" then
+                    t.rejoin=nil
+                elseif now<t.rejoin and body.length>=90 and body.length<=1001
+                    and type(v.fov)=="number" and v.fov>=55 and v.fov<=96 then
+                    return
+                else
+                    t.rejoin=nil
+                    -- A lost handle must go through the normal guarded
+                    -- restore path. Retry only on the next exploration view.
+                    suspend()
+                    api.memory.reset()
+                    api.pauseFallbacks=(api.pauseFallbacks or 0)+1
+                    return exit("exploration resumed")
+                end
+            end
             -- The proxy reports the rendered FOV, which can trail the
             -- requested arm during a door transition or an ordinary roll.
             -- Only advance an acknowledged arm in a bounded exploration
@@ -4001,6 +4755,7 @@ return function(api)
                     local measured=capture(o,body,v,t.indoor)
                     if measured then
                         expected.x,expected.z,expected.actor=measured.x,measured.z,measured.actor
+                        expected.requireFree=nil
                     end
                 end
                 zoom.state="held"
@@ -4009,7 +4764,7 @@ return function(api)
                 else owned.deferred=nil end
                 if match and t.restore and not t.blend and not t.target and math.abs(t.restore-body.length)<.01 then
                     api.memory.confirm()
-                    t.restore,t.native,t.departure=nil,nil,nil
+                    t.restore,t.native,t.departure,t.doorYaw=nil,nil,nil,nil
                 end
                 if owned.bridge and not cursor and v.collision~="true" then
                     -- Keep the new pawn's actor and vertical socket free
@@ -4018,7 +4773,9 @@ return function(api)
                     local turn=angle(v.yaw)
                     local steady=owned.lastZ and math.abs(body.z-owned.lastZ)<.05
                     owned.lastZ=body.z
-                    if math.abs(body.x)<.5 and math.abs(body.z)<100 and
+                    if t.doorYaw and (not turn or math.abs(angle(turn-t.doorYaw))>4
+                        or owned.offset~=offset() or owned.lift~=api.controls.lift) then t.doorYaw=nil end
+                    if not t.doorYaw and math.abs(body.x)<.5 and math.abs(body.z)<100 and
                         ((steady and now-owned.started>=.25) or now-owned.started>.55 or
                          not turn or math.abs(angle(turn-owned.bridge))>4 or t.target or
                          owned.offset~=offset() or owned.lift~=api.controls.lift) then
@@ -4132,7 +4889,7 @@ return function(api)
             or math.abs(b.z)>=100 or not v.lateral or not v.back or not v.rise
             or type(v.fov)~="number" or v.fov<55 or v.fov>95
             or (math.abs(b.y-r.offset)>.5 and math.abs(b.y)>.5) then return end
-        local ok,cfg=pcall(horizontalConfig,o,yaw)
+        local ok,cfg=pcall(horizontalConfig,o,yaw,r)
         if not ok or not cfg then return end
         local h=r.height or {count=lastHeight.count,source="door",initial=b.z}
         exit("shoulder doorway")
@@ -4315,11 +5072,25 @@ return function(api)
             o.sideStart=nil
         end
     end
+    -- A doorway may hand back the saved extended stop before its indoor
+    -- flag changes. Never widen capture() for an arbitrary gameplay camera.
+    local function savedDoor(room,body,v,waiting)
+        if not api.controls.extended or not body or type(v.fov)~="number" or v.collision=="true" then return end
+        local length=api.memory.preferred(room)
+        local lo,hi=api.zoom.bounds(room)
+        if length and length>=lo and length<=hi and math.abs(body.length-length)<.01 then
+            -- The FOV can still be blending on the first frame. The arm
+            -- alone may start a wait, never a camera or visibility request.
+            if waiting and v.fov>=55 and v.fov<=95 then return true end
+            if math.abs(v.fov-api.zoom.fov(length,room))<=.4 then return {length=length} end
+        end
+    end
     local function waitForRoom(r,indoor,now,awaitFlag)
         -- If the proxy actually leaves the eye, restore visibility NOW.
         -- Reacquire only after two safe samples from the same world and pawn.
         local resume={context=r.context,system=r.system,indoor=indoor,started=now,
-                      preview=api.body.shown(),shots=r.shots,awaitFlag=awaitFlag}
+                      preview=api.body.shown(),shots=r.shots,awaitFlag=awaitFlag,
+                      height=eyeHeight,source=eyeSource}
         if awaitFlag then
             resume.shots=resume.shots or {}
             resume.shots[r.indoor]=r.shot
@@ -4333,7 +5104,8 @@ return function(api)
     local function resumeRoom(o,body,v,now,cursor,indoor)
         local d=door
         if d.awaitFlag then
-            if now-d.started>.30 then
+            -- Bound both orders of the area/arm handoff to the same window.
+            if now-d.started>.65 then
                 exit("left eye view")
                 return unavailable("left eye view")
             end
@@ -4345,14 +5117,14 @@ return function(api)
             d.length=nil
             return
         end
-        local shot=capture(o,body,v,indoor)
+        local shot=capture(o,body,v,indoor,false,savedDoor(indoor,body,v))
         if not shot or (indoor and math.abs(v.fov-80)>1) then d.length=nil;return end
         local priorLength=d.length
         d.length=shot.length
         if not priorLength or math.abs(priorLength-shot.length)>.5 then return end
         door=nil
         crossing.restarts,crossing.last=crossing.restarts+1,"restarting"
-        request(o,now,indoor,shot,false)
+        request(o,now,indoor,shot,false,nil,nil,nil,d)
         if owned then
             owned.restorePreview,owned.reentry,owned.shots=d.preview,true,d.shots
         end
@@ -4414,7 +5186,8 @@ return function(api)
         local corrected=owned and owned.correction and owned.confirmed and returning
             and not returning.blend and not returning.target
         local current,path,length
-        local quick=regular and api.memory.quick(indoor)
+        local standing=regular and api.seat.pending(now)
+        local quick=regular and (api.memory.quick(indoor) or standing)
         -- Some proxy cameras expose no collision flag. A much shorter
         -- horizontal reach near level is a reason to defer, never a zoom.
         local reach=from and math.min(from.length,body.length) or body.length
@@ -4423,11 +5196,22 @@ return function(api)
         if (regular or corrected) and not dial and not near.atEye(v) and v.collision~="true"
             and not obstructed and v.back and v.rise and (quick or now>=(o.ready or 0))
             and (not owned or (owned.confirmed and owned.indoor==indoor)) then
-            current=capture(o,body,v,indoor,shoulder.wanted,from,quick and api.memory.party(indoor))
+            local seatBase=standing and not owned and not from and api.seat.released(o,indoor,now,body)
+            current=capture(o,seatBase or body,v,indoor,shoulder.wanted,from,quick and api.memory.party(indoor))
+            if seatBase and current then api.seatEarly=(api.seatEarly or 0)+1 end
         end
         if quick and current and not (owned and owned.horizontal and owned.indoor~=indoor) then
-            length,path=api.memory.take(indoor,now,current)
+            length,path=api.memory.take(indoor,now,current,shoulder.wanted or api.controls.lift~=0)
         else length=api.memory.observe(indoor,now,current,corrected) end
+        local home=standing and current and api.seat.take(o,indoor,now)
+        if home and not length and not path and not dial and not from
+            and (home.shot or math.abs(home.length-current.length)>.35 or
+                (home.seatZ and math.abs(current.z-home.seatZ)<.5 and math.abs(current.z-home.z)>.1)) then
+            local preferred=api.memory.preferred(indoor)
+            if not preferred or math.abs(preferred-home.length)<.5 then
+                length,path=home.length,"resume"
+            end
+        end
         if not length then return end
         -- Restore once through the same measured request path as a wheel
         -- blend. Only the distance is from disk. Use this pawn's own pivot.
@@ -4440,60 +5224,113 @@ return function(api)
         o.native=nil
         local remaining=not indoor and remainingWide(current.length) or nil
         local start=current
-        -- A closed menu can expose a stock stop (120 instead of 90)
-        -- before the first tick. Restore on that first verified gameplay
-        -- sample. Keep the gradual handoff for a still-moving camera.
+        local ramp,restoreZ,portrait
+        -- A close seat can leave its vertical socket behind even after
+        -- zoom and the target lift recover. Match both sides of the handoff.
+        if home and path=="resume" and home.seatZ and math.abs(current.z-home.seatZ)<.5
+            and math.abs(home.length-length)<.5 and math.abs(current.z-home.z)>.1 then
+            target.z,restoreZ=home.z,true
+            -- The underlying outdoor wheel slot can still be the bench
+            -- close-up on a later doorway. Only carry this confirmed pair
+            -- on the current controller, lens, owner and saved zoom.
+            if not indoor then o.seatOutdoor={length=length,z=home.z} end
+        end
+        if home and path=="resume" and home.shot and math.abs(home.length-length)<.5 then
+            local p=home.shot
+            if now-p.time<.40 and math.abs(current.length-p.base)<.5 and math.abs(current.z-p.z0)<.5
+                and math.abs(current.y-p.y0)<.5 and math.abs(current.x-p.x)<.5 then
+                -- The seat did not override FOV. Retire its handle and
+                -- rebuild the last visible pose on the exploration route
+                -- in this same update, before easing all axes together.
+                start={length=p.length,x=p.x,y=p.y,z=p.z,fov=current.fov}
+                portrait=true
+                target.z=home.z
+                api.portraitReturns=(api.portraitReturns or 0)+1
+            end
+        end
         if path=="resume" and from and from.rideArm==length and not indoor then
             -- The dismount already validated this measured frame. Put the
             -- exact saved distance and shoulder on the new pawn together.
             -- Never make a separate wheel stroke for the last fraction.
             start=target
             dismount.direct=dismount.direct+1
-        elseif path=="resume" and api.zoom.native(current,indoor) then
-            start=target
-            menuReturns=menuReturns+1
+        elseif path=="resume" and not (o.landed and now-o.landed<3 and length>800) then
+            local distance=math.abs(length-current.length)
+            local targetOffset=field(field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo"),"TargetOffset")
+            local z=field(targetOffset,"Z")
+            local lift=api.controls.lift
+            if type(z)~="number" or math.abs(z-lift)>.01 then z=0 end
+            if portrait or restoreZ or distance>.35 or math.abs(lift-z)>.01
+                or math.abs(current.y-offset())>.5 or math.abs(current.fov-target.fov)>.25 then
+                ramp={z=z,side=start.y,u=0}
+            elseif api.zoom.native(current,indoor) then
+                start=target
+                menuReturns=menuReturns+1
+            end
         elseif path=="party" or math.abs(current.length-length)<.01 then
             start=target
         end
-        if path=="door" and from and math.abs(from.length-length)>.1 then
-            start={length=from.length,fov=from.fov,x=current.x,y=current.y,z=current.z,actor=current.actor}
+        if path=="door" and from then
+            if indoor then
+                -- An indoor seat may be the first interaction of the run.
+                -- The outgoing shot is evidence only for this one visit.
+                local b=o.frameBody
+                local preferred=api.memory.preferred(false)
+                o.beforeRoom=nil
+                if b and preferred and math.abs(b.length-preferred)<.5
+                    and math.abs(from.length-preferred)<.5 and math.abs(b.z)<100
+                    and math.abs(b.x)<.5 and now-o.sampleTime<.2 then
+                    o.beforeRoom={length=preferred,z=b.z}
+                end
+            end
+            if math.abs(from.length-length)>.1 then
+                start={length=from.length,fov=from.fov,x=current.x,y=current.y,z=current.z,actor=current.actor}
+            end
+        end
+        local outside=o.seatOutdoor
+        if outside and not indoor and path=="door" and math.abs(outside.length-length)<.5 then
+            target.z,restoreZ=outside.z,true
+            api.outdoorRestores=(api.outdoorRestores or 0)+1
         end
         returning={context=o,system=o.sys,indoor=indoor,started=now,shot=start,anchor=current,
                    target=start~=target and target or nil,remaining=remaining,natural=true,
                    wide=not indoor and length==800 and not api.controls.extended,restore=length,
-                   restoringRoom=indoor,path=path,entry=now,departure=path=="door" and from or nil}
-        zoom.saved,zoom.current,zoom.drift=start.length,nil,nil
-        if path=="party" and shoulder.wanted and angle(v.yaw) and not o.targetMiss then
-            -- A shoulder socket overrides all three axes. During a swap
-            -- use only the horizontal target and saved arm/FOV, so the
-            -- new character can finish changing height underneath.
-            local ok,cfg=pcall(function()
-                local c=horizontalConfig(o,v.yaw)
-                if not c then return end
-                local b=c.BoneOverrideConfig
-                b.bSpringArmLengthOverride,b.bCameraFOVOverride=true,true
-                b.SpringArmLength,b.CameraFOV=start.length,start.fov
-                c.BoneOverrideConfig=b
-                b=c.BoneOverrideConfig
-                if b.bSpringArmLengthOverride and b.bCameraFOVOverride and b.bTargetOffsetOverride
-                    and not b.bSocketOffsetOverride and not b.bActorOffsetOverride
-                    and math.abs(b.SpringArmLength-start.length)<.01 and math.abs(b.CameraFOV-start.fov)<.01 then
-                    return c
-                end
-            end)
-            if ok and cfg then
-                request(o,now,indoor,start,true,false,false,cfg)
-                if owned then
-                    owned.bridge=angle(v.yaw)
-                    handoff.swap=handoff.swap+1
-                end
-                return true
+                   restoringRoom=indoor,path=path,entry=now,departure=path=="door" and from or nil,
+                   restoreZ=restoreZ or portrait}
+        if ramp then
+            -- Start the clock on the first valid exploration sample. A
+            -- prebuilt blend avoids waiting an extra frame at the native
+            -- stop. A delayed or rejected lens must still pass compare().
+            local t=returning
+            local delta=length-start.length
+            t.shot,t.target,t.ramp=target,nil,ramp
+            local duration=math.min(.44,.19+math.abs(delta)*.0004)
+            if portrait then duration=math.min(.7,.30+math.abs(delta)*.00045) end
+            local slope=0
+            local prior=o.frameBody
+            local dt=prior and o.sampleTime and now-o.sampleTime
+            if dt and dt>0 and dt<.1 and math.abs(delta)>1 and not home and
+                o.collision~="true" and prior.length>=99 and prior.length<=801 then
+                -- Retain outward motion from the native RMB blend. A
+                -- reversal or a paused map always starts at zero velocity.
+                slope=math.min(2,math.max(0,(start.length-prior.length)*duration/(dt*delta)))
             end
+            t.blend={from=start,last=now,duration=duration,delta=delta,slope=slope,portrait=portrait}
+            api.smoothReturns=(api.smoothReturns or 0)+1
+            if restoreZ then api.seat.restores=api.seat.restores+1 end
         end
-        request(o,now,indoor,start,true)
+        zoom.saved,zoom.current,zoom.drift=returning.shot.length,nil,nil
+        local yaw=angle(v.yaw)
+        if path=="party" and shoulder.wanted and yaw and not o.targetMiss then
+            returning.swapYaw=yaw
+        elseif path=="door" and from and from.raised then
+            returning.doorYaw=yaw
+            blends.shoulder=blends.shoulder+1
+        end
+        requestShot(o,returning,now,start)
         return true
     end
-    -- Survey 33 ground rides blended the 90 degree, Z -30 camera toward
+    -- In testing, ground rides blended the 90 degree, Z -30 camera toward
     -- a faster preset. At 99.1 degrees, 139.3 of a 200 unit extension
     -- remained. Check the socket and the distance independently so that
     -- acceleration can be the first acknowledgement of a new request.
@@ -4503,6 +5340,38 @@ return function(api)
         local speed=(fov-90)/30
         return math.abs(b.z+30+10*speed)<.25
             and math.abs(b.length-mix(arm,800,speed))<2
+    end
+    -- Read all three values before Stop can reset just the arm. On quick
+    -- starts 999.976 and 24.997 were the same fraction of 1000 and +25
+    -- above the native 800 and 0. Require that relationship on the outgoing
+    -- centered shot. The incoming system must still match this exact vector.
+    local function startLift(arm,n,length,z,fov,h)
+        if not arm or arm<=800 or arm>1000 or type(fov)~="number" or type(h)~="number" then return end
+        local scale=(length-800)/(arm-800)
+        if scale>=.985 and scale<1 and math.abs(fov-90)<.12 and math.abs(z+40)<.3
+            and math.abs(h-n*scale)<.003 then return {x=0,y=0,z=h,start=true} end
+    end
+    local function rideProof(r,arm,start)
+        if not arm or arm<=800 or arm>1000 or r.offset~=0 or r.applied==0
+            or r.applied~=api.controls.lift or r.liftX~=0 or r.liftY~=0
+            or r.system~=r.context.sys or r.context.collision=="true" then return end
+        local b=field(field(r.system,"CoreModule"),"OriginCameraBoneInfo")
+        local s,t=field(b,"SocketOffset"),field(b,"TargetOffset")
+        local length,y,z=field(b,"SpringArmLength"),field(s,"Y"),field(s,"Z")
+        local x,h=field(s,"X"),field(t,"Z")
+        local fov=call(r.context.manager,"GetFOVAngle")
+        if type(fov)~="number" or type(h)~="number" or type(length)~="number"
+            or type(z)~="number" or x~=0 or y~=0 or field(t,"X")~=0 or field(t,"Y")~=0 then return end
+        if start then
+            if length==arm and h==r.applied and math.abs(z+40)<.1 and math.abs(fov-90)<.01 then
+                -- Some proxies publish the first blended sample only after Stop.
+                r.startArm=arm
+            end
+            return startLift(arm,r.applied,length,z,fov,h)
+        elseif movingArm({length=length,x=x,z=z},fov,arm)
+            and math.abs(h-r.applied*(1-(fov-90)/30))<.05 then
+            return {x=0,y=0,z=h}
+        end
     end
     -- Fade just the carried distance. The game's own wheel is already
     -- moving the underlying arm during an inward roll. Near the upper
@@ -4607,7 +5476,7 @@ return function(api)
                 if scaled and not r.scaled then handoff.ride=handoff.ride+1 end
                 r.scaled=scaled
                 if riding then rideState=(scaled or moving) and "speed" or boost and "boost" or "riding" end
-                if n~=0 then liftState="applied" end
+                if n~=0 and r.applied==n then liftState="applied" end
                 if side~=0 then shoulder.last="applied" end
             elseif not cursor then
                 r.missed=r.missed or now
@@ -4658,16 +5527,38 @@ return function(api)
     -- and let the game interpolate height, FOV and position. Only a
     -- confirmed extended outdoor distance can cross the usual 800 cap.
     -- Never carry the outgoing pawn's handle, camera or socket.
+    -- On moving landings the FOV can be within .05 degrees of rest
+    -- while the horizontal target is still sharing the shoulder offset
+    -- with the outgoing socket. Don't exchange that request for a
+    -- shoulder-only one and let Z fall to zero. Wait for the live vector
+    -- to converge *before* Stop, without widening the ownership check.
+    local function landingReady(o,r,b,v,h,now)
+        if o.mode~="foot" or not r.applied or r.applied==0 or r.applied~=api.controls.lift then return true end
+        local t=field(field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo"),"TargetOffset")
+        local function close(value,want)
+            return type(value)=="number" and type(want)=="number" and math.abs(value-want)<.02
+        end
+        if math.abs(b.y)<.01 and close(field(t,"X"),r.liftX) and close(field(t,"Y"),r.liftY)
+            and close(field(t,"Z"),r.applied)
+            and (not r.rideArm or math.abs(v.fov-api.zoom.fov(r.rideArm,false))<.004) then return true end
+        if not h.tail then
+            h.tail=now
+            handoff.tails=(handoff.tails or 0)+1
+        end
+        -- A camera with its own resting offset must eventually go back
+        -- through normal ownership validation. Keep the 2.65s deadline.
+        return now-h.tail>=.45
+    end
     local function saddle(o,b,v,now,cursor)
         local h,r=o.saddle,owned
         local riding=o.mode=="mount"
         local age=now-h.start
         local side,yaw=offset(),angle(v.yaw)
-        if not api.controls.extended then o.rideArm=nil end
+        if not api.controls.extended and not h.native then o.rideArm=nil end
         local function finish(reason)
             o.saddle=nil
             if not riding then
-                if reason=="ride settled" and r and r.rideArm then
+                if reason=="ride settled" and r and r.rideArm and not h.native then
                     -- capture() matches the exact sample being released.
                     -- Keep the requested stop separate from the measurement.
                     o.rideReturn={length=b.length,rideArm=r.rideArm}
@@ -4681,7 +5572,7 @@ return function(api)
         if not b or not yaw or not v.lateral or not v.back or not v.rise or near.atEye(v)
             or not near.available() or near.guard(o,v,cursor) or call(o.sys,"IsValid")~=true
             or (not riding and call(o.sys,"IsIndoorCameraActive")~=false)
-            or (side==0 and not o.rideArm) or dial or v.collision=="true" or type(v.fov)~="number" or v.fov<50 or v.fov>105
+            or (side==0 and not o.rideArm and api.controls.lift==0) or h.cancelled or dial or v.collision=="true" or type(v.fov)~="number" or v.fov<50 or v.fov>105
             or b.length<79 or b.length>1001 or math.abs(b.x)>1 or math.abs(b.z)>=100
             or (math.abs(b.y)>.5 and (side==0 or b.y/side<0 or b.y/side>1.03)) then
             return finish("ride interrupted")
@@ -4704,6 +5595,7 @@ return function(api)
             if not owned then return finish("ride unavailable") end
             owned.transit,owned.additive=true,nil
             h.yaw=yaw
+            if h.native and owned.rideArm then handoff.native=handoff.native+1 end
             if riding then handoff.mount=handoff.mount+1 else handoff.dismount=handoff.dismount+1 end
             return true
         end
@@ -4733,7 +5625,11 @@ return function(api)
             or (not moving and (math.abs(p.length-b.length)>.1 or math.abs(p.fov-v.fov)>.25
             or math.abs(p.z-b.z)>.05)) then h.since=nil;return true end
         h.since=h.since or now
-        if age<.32 or now-h.since<.08 then return true end
+        if age<(h.native and .60 or .32) or now-h.since<.08 then return true end
+        if not landingReady(o,r,b,v,h,now) then return true end
+        -- A sprint can already be in progress when the rider settles.
+        -- Preserve the measured lift across the change to regular framing.
+        if moving then r.rideProof=rideProof(r,r.rideArm,false) end
         if finish("ride settled") then return true end
         -- Replace in this sample, using this pawn's own settled socket
         -- or a pending on-foot zoom. The two handles never overlap.
@@ -4744,15 +5640,117 @@ return function(api)
         handoff.settled=handoff.settled+1
         return false
     end
+    -- A new actor can inherit a single stale reading from our released
+    -- target or spend several ticks blending its own. Never claim the latter.
+    local function settleLift(o,b,v,now,cursor)
+        local n,r=api.controls.lift,owned
+        local age=o.liftStart and now-o.liftStart
+        local old=o.previousLift
+        o.previousLift=nil
+        if n==0 or pending or door or near.active() or (r and not (r.side or r.correction)) then
+            o.liftStart=nil
+            return
+        end
+        if not age and not (r and r.applied==0 and not o.repairedLift and r.lift==n
+            and now-r.started<=1.8) then return end
+        if age and age>1.8 then o.liftStart=nil;return end
+        if cursor or v.collision=="true" or not o.sys or near.guard(o,v,false) then return end
+        if old and age and age<.10 and old.system==o.sys then
+            local last=old.value
+            o.releasedLift=last
+            if o.saddle and o.mode=="mount" and b and b.x==0 and b.y==0 and last and last.z==n
+                and last.startArm and last.startArm==o.rideArm and offset()==0 then
+                local t=field(field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo"),"TargetOffset")
+                if field(t,"X")==0 and field(t,"Y")==0 then
+                    last.proof=startLift(last.startArm,n,b.length,b.z,v.fov,field(t,"Z"))
+                end
+            end
+            if o.saddle and o.mode=="foot" and b and last and last.z==n
+                and last.rideSide==offset()
+                and type(v.fov)=="number" and v.fov>90 and v.fov<=105 then
+                local factor=1-(v.fov-90)/30
+                if last.rideSide~=0 then
+                    local k=b.y/last.rideSide
+                    if k>=.5 and k<1 and math.abs(k-factor)<.005 then last.speedScale=k end
+                elseif last.rideArm and last.rideArm==o.rideArm and math.abs(b.y)<.01
+                    and last.groundScale and math.abs(last.groundScale-factor)<.005
+                    and last.x==0 and last.y==0 then
+                    -- In a centered sprint there is no shoulder ratio. Use
+                    -- the independently measured ground arm and Z curve.
+                    local t=field(field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo"),"TargetOffset")
+                    local z=field(t,"Z")
+                    if type(z)=="number" and math.abs(z-n*last.groundScale)<.05
+                        and field(t,"X")==0 and field(t,"Y")==0 then
+                        last.speedScale=last.groundScale
+                        api.sprintLandings=(api.sprintLandings or 0)+1
+                    end
+                end
+            end
+        end
+        local t=field(field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo"),"TargetOffset")
+        local clear=neutralTarget(t)
+        if not r then
+            if not clear and not releasedTarget(o,t) and age and age<.60 then
+                if not o.waitLift then handoff.waited=handoff.waited+1;o.waitLift=true end
+                liftState="settling"
+                return true
+            end
+            if clear and o.waitLift then
+                if o.saddle and age<.60 then o.saddle.start=now end
+                o.frameFailed,o.waitLift=nil,nil
+            end
+            return
+        end
+        if r.context~=o or r.system~=o.sys or r.transit or r.stopping or r.lift~=n or o.repairedLift then return end
+        local lateralOnly=r.applied==n and r.horizontal and t and type(field(t,"Z"))=="number"
+            and math.abs(t.Z)<.001 and type(field(t,"X"))=="number" and type(field(t,"Y"))=="number"
+            and matches(t,r.liftX,r.liftY)
+        if not (clear or lateralOnly) or now-r.started<.1 then r.neutralSince=nil;return end
+        r.neutralSince=r.neutralSince or now
+        if now-r.neutralSince<.06 then return end
+        -- Rebuild via the ordinary edit path. A shoulder-only fallback
+        -- cannot permanently count as a successful height request.
+        if r.frame or (r.side or r.correction) and r.confirmed then
+            if returning and returning.eyeExit and now-returning.eyeExit<=1.8 then
+                api.eyeRetry=(api.eyeRetry or 0)+1
+            end
+            o.repairedLift,r.lift=true,nil
+            handoff.retried=handoff.retried+1
+        end
+    end
     local function sample(o,body,v,now,cursor)
         o.releasedLift,o.rideReturn=nil,nil
         if blocked or (owned and owned.stopping) then return end
+        if owned then
+            owned.probeFov=owned.context==o and not cursor and v.collision~="true"
+                and type(v.fov)=="number" and v.fov or nil
+        end
+        if settleLift(o,body,v,now,cursor) then return end
+        local mounting=o.saddle and o.mode=="mount" and owned and owned.transit and owned.applied~=0
         if o.saddle and saddle(o,body,v,now,cursor) then return end
         if o.mode~="mount" then rideState="idle" end
         if o.mode=="mount" then
             dial=nil
             if pending or door or returning then exit("riding");return end
-            return framing(o,body,v,now,cursor,false)
+            -- Recheck once after a busy final blend. Never clear binding
+            -- errors or retry a rejected engine call.
+            if o.retrySaddle then
+                local retry=o.retrySaddle
+                o.retrySaddle=nil
+                if now<=retry.untilTime and o.sys==retry.system and o.frameFailed and not owned
+                    and not cursor and body and math.abs(body.y)<.5 and v.collision~="true"
+                    and retry.lift==api.controls.lift and retry.side==offset()
+                    and neutralTarget(field(field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo"),"TargetOffset")) then
+                    o.frameFailed=nil
+                    handoff.retried=handoff.retried+1
+                end
+            end
+            framing(o,body,v,now,cursor,false)
+            if mounting and o.releasedLift and o.frameFailed and not owned
+                and (rideState=="target unavailable" or rideState=="height unavailable") then
+                o.retrySaddle={system=o.sys,lift=api.controls.lift,side=offset(),untilTime=now+.35}
+            end
+            return
         end
         local passive=not pending and not owned and not returning and not door
         local check=o.checkWide
@@ -4796,7 +5794,7 @@ return function(api)
         end
         if not regular or cursor or not custom then o.native=nil end
         if not regular or cursor or o.mode~="foot" then dial=nil end
-        local memory=o.mode=="foot" and not cursor and api.memory.active(now,body,v)
+        local memory=o.mode=="foot" and not cursor and (api.memory.active(now,body,v) or api.seat.pending(now))
         if o.party and (cursor or dial or not passive) then o.party=nil end
         if passive and not o.party and ((not shoulder.wanted and api.controls.lift==0) or o.mode~="foot" or cursor) and not dial and not custom and not memory then return end
         if pending and cursor then return end
@@ -4835,7 +5833,8 @@ return function(api)
                             remember(o,native,v,now,indoor,true,from)
                         end
                         return
-                    elseif r and r.confirmed and not r.correction and not r.side and not r.notch then
+                    elseif r and r.confirmed and not r.correction and not r.side and not r.notch
+                        and not r.menuExit and not r.wideExit then
                         -- Both areas accept VELOCITY_EXPLORE. If the same eye
                         -- is still live, keep its handle and visibility ledger.
                         r.shots=r.shots or {}
@@ -4843,12 +5842,32 @@ return function(api)
                         local reach=r.leanX and math.sqrt(r.leanX^2+r.leanY^2)
                         if not near.atEye(v,reach and reach>16,reach) then return waitForRoom(r,indoor,now) end
                         r.indoor,r.shot,r.carried=indoor,r.shots[indoor],false
-                        r.crossed=now
+                        r.crossed,r.repairs,r.repairedAt,r.blendSince=now,0,nil,nil
+                        r.runUntil,r.lateRepairs,r.alignedHold=nil,0,nil
                         crossing.kept,crossing.last=crossing.kept+1,area
                         look.limits=area
                         status("On",indoor and "First person   /   Indoors" or "First person   /   Outdoors","doorway")
                     elseif r and r.correction and shoulder.wanted and r.offset~=0 and not cursor
                         and v.collision~="true" and math.abs(body.x)<=.5 and math.abs(body.z)<100 then
+                        -- A confirmed raised shoulder already owns its target.
+                        -- Carry the measured departure into the normal saved
+                        -- distance blend before releasing that room's socket.
+                        if r.confirmed and r.applied~=0 and r.applied==api.controls.lift
+                            and r.offset==offset() and not r.bridge and not r.additive
+                            and not o.targetMiss and angle(v.yaw) and api.memory.quick(indoor)
+                            and math.abs(body.length-r.shot.length)<.01 and math.abs(body.y-r.offset)<.5
+                            and not near.atEye(v) and v.lateral and v.back and v.rise
+                            and type(v.fov)=="number" and v.fov>=55 and v.fov<=95 then
+                            local ok,cfg=pcall(horizontalConfig,o,v.yaw,r)
+                            if ok and cfg then
+                                local from={length=body.length,fov=v.fov,raised=true}
+                                exit(area)
+                                if owned or blocked then return end
+                                if remember(o,body,v,now,indoor,true,from) then return end
+                                resumeShoulder(o,now,indoor)
+                                return
+                            end
+                        end
                         -- Drop the previous area's corrected arm and FOV at
                         -- the boundary. Carry only the shoulder into the room.
                         blends.shoulder=blends.shoulder+1
@@ -4963,7 +5982,9 @@ return function(api)
         local reach=r.confirmed and r.leanX and math.sqrt(r.leanX^2+r.leanY^2)
         local front=reach and reach>16
         if r.wideExit then
-            if cursor or not near.atEye(v,front,reach) then return back("wheel",now) end
+            if cursor or (r.roomReturn and v.collision=="true") or not near.atEye(v,front,reach) then
+                return back("wheel",now)
+            end
             return shoulderReturn(o,r,now,indoor,"wheel")
         end
         if r.menuExit and not cursor and near.atEye(v,front,reach) then
@@ -4974,6 +5995,7 @@ return function(api)
         if not near.atEye(v,front,reach) or (cursor and not r.confirmed) then
             if r.confirmed then
                 if r.notch then return back("wheel",now) end
+                if r.menuExit then return back("menu",now) end
                 if r.crossed and now-r.crossed<=.65 then return waitForRoom(r,indoor,now) end
                 departure=reading(body,v)
                 -- Some blends move the lens before the area flag flips.
@@ -4981,7 +6003,7 @@ return function(api)
                 local possibleRoom=not indoor and body.length>=119.9 and body.length<=180.1
                     and type(v.fov)=="number" and math.abs(v.fov-80)<=1
                 local possibleStreet=indoor and body.length>=99.9 and body.length<=800.1
-                if not cursor and (possibleRoom or possibleStreet) then
+                if not cursor and (possibleRoom or possibleStreet or savedDoor(not indoor,body,v,true)) then
                     return waitForRoom(r,not indoor,now,true)
                 end
                 return exit("left eye view",true)
@@ -4992,7 +6014,14 @@ return function(api)
             end
             return
         end
-        local speed=near.sample(o,cursor,now,v)
+        local speed=near.sample(o,cursor,now,v,reach)
+        -- Running entries and exits can settle after the initial 1.25 s. Arm only
+        -- during that crossing, then allow the final lead change at stop.
+        -- Never renew after expiry, or follow a runner indefinitely.
+        if r.crossed and api.body.shown() and speed and speed>300
+            and not cursor and (now-r.crossed<=1.25 or (r.runUntil and now<=r.runUntil)) then
+            r.runUntil=math.min(r.crossed+4,now+.65)
+        end
         if speed and speed>3 and near.active() then
             moving=moving+1
             largest=math.max(largest,math.abs(v.back))
@@ -5004,8 +6033,9 @@ return function(api)
             turn(look.control,field(rot,"Yaw"),field(rot,"Pitch"))
         end
         if r.confirmed and not r.notch and not r.menuExit and
-            (not cursor or (api.body.forward() and r.leanX and reach>=29)) then
-            lean(o,r,v,now)
+            (not cursor or (api.body.forward() and r.leanX and
+                (reach>=29 or ((api.body.shadow() or api.body.casting()) and reach>=17)))) then
+            if lean(o,r,v,now,cursor,body.length)=="room" then return waitForRoom(r,indoor,now) end
         end
         if not r.confirmed then
             r.confirmed=true
@@ -5023,7 +6053,13 @@ return function(api)
     end
     local function wheel(direction,now,source,count,regular)
         if direction and count==0 then return end
-        if direction then wideStats.pulses=wideStats.pulses+1 end
+        local landing=owned and owned.transit and owned.context.saddle
+        if direction and landing and landing.native then landing.cancelled=true end
+        if direction then
+            api.seat.cancelHome()
+            wideStats.pulses=wideStats.pulses+1
+            if owned and not owned.indoor then owned.context.seatOutdoor,owned.context.beforeRoom=nil,nil end
+        end
         if direction and not blocked and (regular or (owned and owned.correction and not owned.stopping)) then
             api.memory.turn(now)
         end
@@ -5064,12 +6100,25 @@ return function(api)
             -- Keep the first-person request for the input frame. Neither
             -- clear player input nor send a synthetic compensating notch.
             local signal=owned.notch
-            -- At the native outdoor ceiling an outward notch cannot move
-            -- zoom. Waiting for the matched-zoom timeout shows the centered
-            -- view for .55 s. Swap on this tick's validated camera sample.
+            -- At the native ceiling an outward notch cannot move zoom.
+            -- Queue a direct return on the next validated eye sample for
+            -- a room shot above 180, even after a seamless round trip.
+            local shot=owned.shot
+            if owned.confirmed and owned.indoor and (owned.crossed or owned.reentry) and not owned.carried
+                and api.controls.extended and direction~="in" and (direction or regular~=false) then
+                -- A restarted eye may have captured the game's 180 limit
+                -- during the handoff. Keep the saved room distance instead.
+                local length=shot and shot.length
+                if not length or length<=180.1 then length=api.memory.preferred(true) end
+                local lo,hi=api.zoom.bounds(true)
+                if length and length>180.1 and length>=lo and length<=hi
+                    and (not shot or math.abs(shot.fov-api.zoom.fov(length,true))<.4) then
+                    owned.roomReturn,owned.wideExit=length,true
+                    return
+                end
+            end
             -- A carried correction can still have outstanding native travel.
             -- Keep that hold rather than exposing the underlying zoom.
-            local shot=owned.shot
             if owned.confirmed and shot and (owned.carried or
                 (shoulder.wanted and not owned.indoor and math.abs(shot.length-800)<.01 and math.abs(shot.fov-90)<.1))
                 and (direction or regular~=false) and not (owned.carried and direction=="in") then
@@ -5089,9 +6138,9 @@ return function(api)
         shoulder.wanted=not shoulder.wanted
         shoulder.last=shoulder.wanted and "selected" or "centered"
     end
-    local function rangeChanged()
+    local function rangeChanged(forceTrim)
         api.memory.restrict()
-        if api.controls.extended or blocked then return end
+        if (api.controls.extended and not forceTrim) or blocked then return end
         local function trim(shot,room)
             if not shot then return end
             local lo,hi=api.zoom.bounds(room)
@@ -5115,11 +6164,20 @@ return function(api)
             end
         end
     end
+    local function heightUnavailable()
+        return api.controls.lift~=0 and not near.active()
+            and (liftState=="unavailable" or liftState=="ignored" or liftState=="height unavailable")
+    end
     return {
         toggle=toggle,sample=sample,exit=exit,wheel=wheel,
+        submit=submit,
+        rotationReport=function()
+            return ("rotation lag override=cleared %d already off %d missing %d failed %d"):format(
+                lag.cleared,lag.off,lag.missing,lag.failed)
+        end,
         liftHint=function()
             if near.active() then return "Third person only" end
-            if api.controls.lift~=0 and (liftState=="unavailable" or liftState=="ignored" or liftState=="height unavailable") then
+            if heightUnavailable() then
                 return "Height unavailable on this camera"
             end
             return "Click the number to reset"
@@ -5130,12 +6188,14 @@ return function(api)
                 owned and owned.scaled,owned and owned.bridge,owned and owned.waited and not owned.leanX,
                 owned and owned.transit,owned and owned.deferred,owned and owned.rideArm,
                 owned and owned.context.rideBlend and owned.context.rideBlend.direction or 0,
-                owned and owned.transit and owned.context.saddle and owned.context.saddle.waited
+                owned and owned.transit and owned.context.saddle and owned.context.saddle.waited,
+                heightUnavailable()
         end,
         framingReport=function()
             local n,applied,ride=api.mode.framing()
-            return ("camera height=%d requested=%d state=%s mounted side=%d ride=%s shoulder width=%d"):format(
-                n,applied,n==0 and "default" or liftState,ride,rideState,api.controls.width)
+            return ("camera height=%d requested=%.6g state=%s mounted side=%d ride=%s shoulder width=%d"):format(
+                n,applied,n==0 and "default" or liftState,ride,rideState,api.controls.width)..
+                ("\nraised handoff=waits %d retries %d stock landings %d settling %d blends %d"):format(handoff.waited,handoff.retried,handoff.native,handoff.tails or 0,api.blendProofs or 0)
         end,
         handoffs=function()
             return ("handoffs=height %d speed %d eye waits %d early swaps %d mount %d dismount %d settled %d deferred %d"):format(
@@ -5187,12 +6247,37 @@ return function(api)
                 if o.mode=="foot" and owned.correction and owned.indoor==false and returning
                     and not returning.target and not returning.blend and owned.shot then
                     arm=owned.shot.length
+                    if arm==api.memory.preferred(false) then owned.rideProof=rideProof(owned,arm,true) end
                 elseif o.mode=="mount" and owned.frame and owned.rideArm==api.memory.preferred(false) then
                     arm=owned.rideArm
+                    -- Stop can reset the arm before the scaled target. Read
+                    -- the outgoing values together while we own the handle.
+                    if arm and owned.offset==0 and type(owned.applied)=="number" and owned.applied~=0
+                        and not o.boost and o.collision~="true" then
+                        local fov=call(o.manager,"GetFOVAngle")
+                        local b=field(field(o.sys,"CoreModule"),"OriginCameraBoneInfo")
+                        local s=field(b,"SocketOffset")
+                        local a={x=field(s,"X"),z=field(s,"Z"),length=field(b,"SpringArmLength")}
+                        local t=field(b,"TargetOffset")
+                        local z=field(t,"Z")
+                        if type(fov)=="number" and type(z)=="number" and type(a.x)=="number"
+                            and type(a.z)=="number" and type(a.length)=="number"
+                            and movingArm(a,fov,arm) and type(field(s,"Y"))=="number" and matches(s,0,0)
+                            and field(t,"X")==0 and field(t,"Y")==0
+                            and math.abs(z-owned.applied*(1-(fov-90)/30))<.1 then
+                            owned.groundScale=z/owned.applied
+                        end
+                    end
                 end
             end
             if not arm or arm<=800 or arm>1000 then arm=nil end
-            if shoulder.wanted or arm then return {ride=true,arm=arm} end
+            -- A raised stock view can collapse while the outgoing ride
+            -- hands back to exploration. Only bridge a witnessed wide stop.
+            local native=not api.controls.extended and api.controls.lift~=0 and o.mode=="mount"
+                and owned.frame and not o.boost and o.collision~="true" and o.fov and o.fov<=105
+                and o.length and math.abs(o.length-800)<.5
+            if native then arm=800 end
+            if shoulder.wanted or arm or api.controls.lift~=0 then return {ride=true,arm=arm,native=native} end
         end,
         targetActive=function(o)
             return owned and (owned.horizontal or owned.transit) and owned.context==o and not owned.stopping
@@ -5225,8 +6310,8 @@ return function(api)
                 sideStats.wheel,sideStats.held,sideStats.fresh,sideStats.delay)
         end,
         blends=function()
-            return ("camera blends=zoom %d shoulder %d updates %d manual restores %d speed carried %d delayed FOV %d lost %d native doors %d direct returns %d"):format(
-                blends.wheel,blends.shoulder,blends.frames,blends.manual,carriedSpeed,blends.lag,blends.lost,nativeDoors,menuReturns)
+            return ("camera blends=zoom %d shoulder %d updates %d manual restores %d speed carried %d delayed FOV %d lost %d native doors %d direct returns %d paced doors %d"):format(
+                blends.wheel,blends.shoulder,blends.frames,blends.manual,carriedSpeed,blends.lag,blends.lost,nativeDoors,menuReturns,api.pacedDoors or 0)
         end,
         continuity=function()
             return ("wide return=confirmed %d released %d pivot %s native %s shoulder kept %d repairs %d"):format(
@@ -5239,8 +6324,8 @@ return function(api)
                 sync.resumes,sync.lastRemaining)
         end,
         handoff=function()
-            return ("doorway=kept %d retries %d resumed %d last %s"):format(
-                crossing.kept,crossing.restarts,crossing.resumed,crossing.last)
+            return ("doorway=kept %d retries %d resumed %d last %s late repairs=%d"):format(
+                crossing.kept,crossing.restarts,crossing.resumed,crossing.last,api.lateRepairs or 0)
         end,
         scroll=function() return wheelExit end,
         flipScroll=function() wheelExit=not wheelExit end,
@@ -5264,8 +6349,46 @@ return function(api)
             elseif door and wheelExit then return "out" end
         end,
         busy=function() return pending~=nil or door~=nil or returning~=nil or (owned~=nil and not owned.stopping) end,
+        -- Only a confirmed, settled third-person exploration request
+        -- can stay registered while the game uses a different lens.
+        holdable=function(o)
+            local r,t=owned,returning
+            return r and r.confirmed and r.context==o and r.system==o.sys
+                and r.offset==offset() and r.applied==api.controls.lift
+                and not (blocked or pending or door or dial or near.active() or r.stopping or r.bridge or r.transit)
+                and ((r.correction and t and not (t.blend or t.target~=nil or t.landing or t.miss))
+                    or (r.side and not t and not r.horizontal and not r.missed))
+                and call(o.sys,"IsIndoorCameraActive")==r.indoor
+        end,
+        rejoin=function(now)
+            if returning then returning.rejoin=now+.48 end
+        end,
+        seatAvailable=function() return not (blocked or owned or pending or door or returning or near.active()) end,
+        -- Use the same round-tripped socket construction as riding. Camera
+        -- structs can default to an enabled target override on a live build.
+        seatConfig=function(v)
+            local y,z=v.y+v.side,v.z+v.height
+            local cfg=config(true,{x=v.x,z=z},true,y)
+            if not cfg then return nil,"Seat socket unavailable" end
+            local b=cfg.BoneOverrideConfig
+            if type(field(b,"bTargetOffsetOverride"))=="boolean" then b.bTargetOffsetOverride=false end
+            b.bSpringArmLengthOverride=true
+            b.SpringArmLength=v.distance
+            cfg.BoneOverrideConfig=b
+            b=cfg.BoneOverrideConfig
+            if field(b,"bTargetOffsetOverride") or b.bActorOffsetOverride~=false
+                or b.bCameraFOVOverride~=false or cfg.bZoomResetEnabled~=false
+                or field(b,"bYawLimitOverride") or field(b,"bPitchLimitOverride") then
+                return nil,"Seat preset conflict"
+            end
+            if b.bSpringArmLengthOverride~=true or math.abs(b.SpringArmLength-v.distance)>.001
+                or b.bSocketOffsetOverride~=true or not matches(b.SocketOffset,v.x,y)
+                or math.abs(b.SocketOffset.Z-z)>.001 then return nil,"Seat readback failed" end
+            return cfg
+        end,
+        seatFault=function() lock("seat release unconfirmed") end,
         -- Check the first few frames of the transition without waiting for
-        -- the regular survey poll. Return to the stable eye rate immediately.
+        -- the regular sample poll. Return to the stable eye rate immediately.
         interval=function(now)
             if owned and owned.frame and owned.context.rideBlend and owned.context.collision~="true" then return .004 end
             if returning and not owned then return .015 end
@@ -5315,14 +6438,392 @@ end
 
 end
 api.mode=makeMode()(api)
+    function api.stationary(o)
+        local v=api.call(o.pawn,"GetVelocity")
+        local x,y,z=api.field(v,"X"),api.field(v,"Y"),api.field(v,"Z")
+        return type(x)=="number" and type(y)=="number" and x*x+y*y<=9 and (z==nil or math.abs(z)<3)
+    end
+local function makeSeat()
+-- An explicit Home edit or saved opt-in on a recognized seat can
+-- borrow a camera request. No writes to the pose, the
+-- exploration zoom slots, standing settings, lens FOV or input bindings.
+return function(api)
+    local field,call=api.field,api.call
+    local seat={status="Game camera",edits=0,stops=0,misses=0}
+    local active,request,locked
+    local file="DragoHorse_CameraPlusSeat.txt"
+    local modeFile="DragoHorse_CameraPlusSeatMode.txt"
+    local modeLoaded,enabled,modeSaved,recalls=false,false,true,0
+    local function preference()
+        local dir=field(field(field(_SP,"PathUtil"),"DirectoryType"),"Saved")
+        if not dir then return end
+        local text=call(_SP.LoadManager,"LoadFileToString",modeFile,"DragoHorse_CameraPlusSeatMode",dir)
+        if type(text)=="string" and #text<=12 then return text:match("^%s*(SM1 [01])%s*$") end
+    end
+    local function rememberMode(on)
+        modeLoaded,enabled=true,on
+        local text=on and "SM1 1" or "SM1 0"
+        local ok,done=pcall(api.write,modeFile,text)
+        modeSaved=ok and done and preference()==text
+        if not modeSaved then seat.status="Seat switch not saved" end
+    end
+    function seat.enabled() return enabled end
+    function seat.preference()
+        return ("seat auto=%s saved=%s recalls=%d early=%d"):format(
+            not modeLoaded and "unread" or enabled and "On" or "Off",modeSaved and "yes" or "no",recalls,api.seatEarly or 0)
+    end
+    local saved,loaded,storage=nil,false,"default"
+    seat.writes,seat.restores=0,0
+    local function read()
+        local dir=field(field(field(_SP,"PathUtil"),"DirectoryType"),"Saved")
+        if not dir then return end
+        local text=call(_SP.LoadManager,"LoadFileToString",file,"DragoHorse_CameraPlusSeat",dir)
+        if type(text)=="string" and #text<=36 then return text:match("^%s*(CS1 %d+ %-?%d+ %-?%d+)%s*$") end
+    end
+    -- Navigation can omit tonumber. Decode only bounded decimal integers.
+    local function integer(s,limit)
+        local minus=s:sub(1,1)=="-"
+        if minus then s=s:sub(2) end
+        if #s>6 then return end
+        local n=0
+        for i=1,#s do n=n*10+("0123456789"):find(s:sub(i,i),1,true)-1 end
+        if n<=limit then return minus and -n or n end
+    end
+    local function load()
+        if loaded then return end
+        loaded=true
+        local text=read()
+        if not text or text=="CS1 0 0 0" then return end
+        local d,h,y=text:match("^CS1 (%d+) (%-?%d+) (%-?%d+)$")
+        d,h,y=integer(d,100000),integer(h,80),integer(y,96)
+        if d and d>=3000 and h and h%5==0 and y and y%8==0 then
+            saved,storage={distance=d/100,height=h,side=y},"loaded"
+        else storage="invalid" end
+    end
+    local function save(v)
+        local text=v and ("CS1 %d %d %d"):format(math.floor(v.distance*100+.5),v.height,v.side) or "CS1 0 0 0"
+        local ok,done=pcall(api.write,file,text)
+        if ok and done and read()==text then
+            saved=v and {distance=v.distance,height=v.height,side=v.side} or nil
+            seat.writes,storage=seat.writes+1,"verified"
+        else storage="unavailable" end
+    end
+    local function valid(obj) return call(obj,"IsValid")==true end
+    local function finite(v) return type(v)=="number" and math.abs(v)<10000 end
+    local function near(x,y,epsilon) return finite(x) and finite(y) and math.abs(x-y)<epsilon end
+    -- Keep only the measured standing pose for the current player. Never
+    -- copy a seat socket back into the exploration zoom slots or a new pawn.
+    local home
+    function seat.depart(o,now)
+        home=nil
+        local b=o and o.frameBody
+        local v=o and o.frameView
+        if not b or not v or o.mode~="foot" or not o.sys or not valid(o.sys)
+            or v.collision=="true" or api.near.active()
+            or math.abs(b.x)>.5 or math.abs(b.z)>=100 or now-o.sampleTime>.6 then return end
+        local room=call(o.sys,"IsIndoorCameraActive")
+        if type(room)~="boolean" then return end
+        local lo,hi=api.zoom.bounds(room)
+        if b.length<lo or b.length>hi or not finite(v.fov) or math.abs(v.fov-api.zoom.fov(b.length,room))>.5 then return end
+        home={world=o.world,pc=o.pc,pawn=o.pawn,cam=o.cam,manager=o.manager,sys=o.sys,target=o.target,
+              room=room,z=b.z,length=b.length,untilTime=now+4,
+              outdoor=room and o.beforeRoom or o.seatOutdoor}
+    end
+    local function same(c)
+        return home and home.pc==c.pc and home.pawn==c.pawn and home.world==c.world
+            and home.cam==c.cam and home.manager==c.manager and home.sys==c.sys
+    end
+    function seat.cancelHome() home=nil end
+    -- Preserve the visual starting point before Stop restores the underlying
+    -- seat. Only a recent confirmed shot can seed a standing transition.
+    function seat.leave(now)
+        local b,v=seat.live,seat.values
+        if not (home and active and same(active) and request and request.confirmed
+            and b and v and not request.miss and request.measured and now-request.measured<=.40
+            and near(b.length,v.distance,.5) and near(b.y,v.y+v.side,.5)
+            and near(b.z,v.z+v.height,.5) and math.abs(b.x)<.5
+            and math.abs(b.z)<150 and math.abs(b.y)<=96.5) then return end
+        -- A long frame can separate the last seated update from the first
+        -- foot update. Recheck the live pose before trusting older samples.
+        if now-request.measured>.18 then
+            local bone=field(field(active.sys,"CoreModule"),"OriginCameraBoneInfo")
+            local socket=field(bone,"SocketOffset")
+            if not (near(field(bone,"SpringArmLength"),b.length,.1)
+                and near(field(socket,"X"),b.x,.1) and near(field(socket,"Y"),b.y,.1)
+                and near(field(socket,"Z"),b.z,.1)) then return end
+        end
+        home.shot={length=b.length,x=b.x,y=b.y,z=b.z,base=v.base,y0=v.y,z0=v.z,time=now}
+    end
+    function seat.pending(now)
+        if home and now>home.untilTime then home=nil end
+        return home and home.visited
+    end
+    -- Stop can succeed while the camera proxy still publishes our portrait.
+    -- Use its verified underlying seat for this one comparison. Waiting for
+    -- the native pose to become visible causes a 1-2 tick flash on Get Up.
+    function seat.released(o,room,now,b)
+        local p=home and home.shot
+        if not (p and not request and not locked and same(o) and home.target==o.target
+            and home.room==room and now-p.time<.40 and near(b.length,p.length,.1)
+            and near(b.z,p.z,.1) and near(b.y,p.y,.1) and near(b.x,p.x,.1)) then return end
+        return {length=p.base,x=p.x,y=p.y0,z=p.z0}
+    end
+    function seat.take(o,room,now)
+        if not seat.pending(now) then return end
+        local ok=same(o) and home.target==o.target and home.room==room
+        local result=home
+        home=nil
+        if ok then
+            o.seatOutdoor=result.outdoor
+            return result
+        end
+    end
+    local function release()
+        if not request then return not locked end
+        local r=request
+        if locked then return false end
+        if not valid(r.sys) or r.tries>=3 then
+            locked,request=true,nil
+            api.mode.seatFault()
+            seat.status="Camera reset needed"
+            return false
+        end
+        r.tries=r.tries+1
+        if call(r.sys,"StopStateEntryPointModify",r.handle)~=true then
+            seat.status="Restoring camera"
+            return false
+        end
+        request=nil
+        if seat.status=="Restoring camera" then seat.status="Game camera" end
+        seat.stops=seat.stops+1
+        return true
+    end
+    function seat.reset(reason)
+        if active and not locked then seat.status=reason or "Game camera" end
+        seat.rising=nil
+        active,seat.values=nil,nil
+        return release()
+    end
+    function seat.clear() return not request end
+    local function identifiable(c)
+        return c and api.mode.seatAvailable()
+            and valid(c.sys) and valid(c.manager) and valid(c.target) and field(c.manager,"PCOwner")==c.pc
+            and (c.target==c.pawn or api.className(c.target)=="SPCameraManagerProxyActor")
+            and call(c.sys,"IsObserveCameraActive")~=true and not field(c.sys,"bDialogueCameraActive")
+    end
+    local function guarded(c) return identifiable(c) and api.stationary(c) end
+    local function apply(now)
+        local v,c=seat.values,active
+        local tag=field(field(UE,"EStateModifyTag"),"BattleFieldModify")
+        local ep=field(field(UE,"EModifyCameraStateAvailableEPID"),"VELOCITY_EXPLORE")
+        if not guarded(c) then return seat.reset("Seat camera changed") end
+        if tag==nil or ep==nil then return seat.reset("Seat route unavailable") end
+        if not field(c.sys,"StopStateEntryPointModify") or not field(c.sys,"EnableStateEntryPointModify") then
+            return seat.reset("Seat API unavailable")
+        end
+        seat.lastError=nil
+        local ok,cfg,why=pcall(api.mode.seatConfig,v)
+        if not ok then
+            seat.lastError=type(cfg)=="string" and cfg:gsub("[%c]"," "):sub(1,150) or type(cfg)
+            return seat.reset("Seat binding error")
+        end
+        if not cfg then return seat.reset(why) end
+        if not release() then active,seat.values=nil,nil;return end
+        local accepted,h=pcall(api.mode.submit,c.sys,ep,tag,cfg)
+        if not accepted or h==false then return seat.reset("Seat request rejected") end
+        if type(h)~="userdata" and type(h)~="table" then
+            locked=true
+            api.mode.seatFault()
+            seat.status="Camera reset needed"
+            return seat.reset()
+        end
+        request={sys=c.sys,handle=h,tries=0,start=now}
+        seat.edits=seat.edits+1
+        seat.status="Checking seat framing"
+    end
+    -- Named chairs can use their own camera. For generic Interact require a
+    -- direct return path and a stable native bench or sofa lens from prior testing.
+    local function recall(c,now,b)
+        if c.tried or locked or api.seatCursor then return end
+        if not modeLoaded then enabled=preference()=="SM1 1";modeLoaded=true end
+        if not enabled then return end
+        if not b or not guarded(c) or field(c.pc,"bShowMouseCursor")~=false
+            or field(c.pc,"bCinematicMode") or call(c.pawn,"IsAiming")==true then c.since=nil;return end
+        local room=call(c.sys,"IsIndoorCameraActive")
+        local named=c.named==true
+        local standard=api.interaction and same(c) and home.target==c.target and home.room==room
+            and near(b.x,0,.1) and near(b.y,0,.1) and (
+                (room and near(b.length,180,.5) and near(b.z,-20,.5))
+                or (room==false and ((near(b.length,800,.5) and near(b.z,-40,.5))
+                    or (near(b.length,100,.5) and near(b.z,-18,.5)))))
+        if not named and not standard then c.since=nil;return end
+        if not c.since or not near(b.length,c.base,.1) or not near(b.z,c.z,.1) or not near(b.y,c.y,.1) then
+            c.since,c.base,c.z,c.y=now,b.length,b.z,b.y
+            return
+        end
+        if now-c.since<.35 then return end
+        c.tried=true
+        seat.edit(c,now,4,1,true)
+        if active then recalls=recalls+1 end
+    end
+    -- Check the native arm and socket independently of the menu. A valid
+    -- handle alone does not prove a scenario camera uses the requested EP.
+    function seat.watch(c,now,b)
+        seat.live=b
+        if home then
+            if now>home.untilTime or (c.sys and not same(c)) then home=nil
+            elseif b and same(c) then
+                home.visited,home.untilTime=true,now+1.5
+                if not request then home.seatZ=b.z end
+            end
+        end
+        if not active then
+            if request then release() else recall(c,now,b) end
+            return
+        end
+        if c~=active or not identifiable(c) or not b then return seat.reset("Seat camera changed") end
+        local v=seat.values
+        -- During Get Up the pawn starts moving before Interactive ends.
+        -- Keep a proven shot briefly, without issuing any new camera edits.
+        if not api.stationary(c) then
+            local velocity=call(c.pawn,"GetVelocity")
+            local x,y=field(velocity,"X"),field(velocity,"Y")
+            if not (home and request and request.confirmed and not api.seatCursor and not request.miss
+                and same(c) and finite(x) and finite(y) and x*x+y*y<=600*600
+                and near(b.length,v.distance,.5) and near(b.y,v.y+v.side,.5)
+                and near(b.z,v.z+v.height,.5)) then return seat.reset("Seat camera changed") end
+            request.rising=request.rising or now
+            -- The cafe can report Interactive for 1.96s at five updates/s.
+            -- Allow up to three late frames, with a hard limit on motion.
+            request.gap=math.max(request.gap or 0,now-(request.measured or now))
+            if now-request.rising>1.85+math.min(.70,3*request.gap) then return seat.reset("Seat motion") end
+            seat.rising=true
+            request.measured=now
+            return
+        elseif request then request.rising,request.gap,seat.rising=nil,nil,nil end
+        if not request then
+            -- The native wheel is still available before the first edit.
+            if b.length<30 or b.length>1000 or math.abs(b.x)>150
+                or math.abs(b.y)>200 or math.abs(b.z)>250 then return seat.reset("Seat camera changed") end
+            v.base,v.distance,v.x,v.y,v.z=b.length,b.length,b.x,b.y,b.z
+            return
+        end
+        local matches=near(b.length,v.distance,.5) and near(b.y,v.y+v.side,.5) and near(b.z,v.z+v.height,.5)
+        -- A backgrounded game can publish the native lens again. Never
+        -- compete with it in the background. Reapply once on focus only
+        -- for the exact original camera and a previously confirmed shot.
+        if api.seatCursor and request.confirmed then
+            request.away,request.miss=true,nil
+            return
+        end
+        if request.away then
+            request.away=nil
+            if not matches and near(b.length,v.base,.5) and near(b.x,v.x,.5)
+                and near(b.y,v.y,.5) and near(b.z,v.z,.5) then return apply(now) end
+        end
+        if matches then
+            request.miss,request.confirmed,request.measured=nil,true,now
+            -- Persist only after the actual arm and both offsets agree.
+            if v.dirty then v.dirty=nil;save(v) end
+            seat.status=storage=="unavailable" and "Seat save unavailable" or "Seat framing"
+        else
+            request.miss=request.miss or now
+            if now-request.miss>.75 then
+                seat.misses=seat.misses+1
+                seat.reset("Game kept seat camera")
+            end
+        end
+    end
+    function seat.edit(c,now,id,delta,automatic)
+        if request and request.rising then return end
+        if id==4 and delta<0 then
+            if not seat.reset() then return end
+            if c then c.tried=true end
+            rememberMode(false)
+            loaded=true
+            save(nil)
+            seat.status=storage=="verified" and "Seat settings cleared" or "Seat save unavailable"
+            return
+        end
+        if id==4 and active then
+            if automatic then return end
+            if c then c.tried=true end
+            seat.reset()
+            rememberMode(false)
+            return
+        end
+        if locked then return end
+        local b=seat.live
+        if id==4 then
+            if not guarded(c) or not b or b.length<30 or b.length>1000 or math.abs(b.x)>150
+                or math.abs(b.y)>200 or math.abs(b.z)>250 or request then
+                seat.status="Seat control unavailable"
+                return
+            end
+            c.tried=true
+            active=c
+            seat.values={x=b.x,y=b.y,z=b.z,base=b.length,distance=b.length,side=0,height=0}
+            seat.status="Seat controls ready"
+            load()
+            if saved and (math.abs(saved.distance-b.length)>.01 or saved.side~=0 or saved.height~=0) then
+                seat.values.distance,seat.values.height,seat.values.side=saved.distance,saved.height,saved.side
+                apply(now)
+            end
+            if active and not automatic then rememberMode(true) end
+            return
+        end
+        if not active or not b or active~=c then return end
+        local v=seat.values
+        local key=id==5 and "distance" or id==9 and "height" or "side"
+        local value=id==5 and v.base or 0
+        if id==5 and delta~=0 then
+            -- Reversible stops include the original shot even if it is fractional.
+            local here=v.distance
+            local step=(here>200 or (here==200 and delta>0)) and 40 or 10
+            local index=(here-200)/step
+            local nextStop=delta>0 and math.floor(index)+1 or math.ceil(index)-1
+            value=math.max(30,math.min(1000,200+step*nextStop))
+            if (here-v.base)*(value-v.base)<0 then value=v.base end
+        elseif delta~=0 then
+            local limit,step=id==9 and 80 or 96,id==9 and 5 or 8
+            value=math.max(-limit,math.min(limit,v[key]+step*delta))
+        end
+        if v[key]==value then return end
+        v[key],v.dirty=value,true
+        if v.height==0 and v.side==0 and v.distance==v.base then
+            if release() then
+                v.dirty=nil
+                save(nil)
+                seat.status=storage=="verified" and "Seat controls ready" or "Seat save unavailable"
+            else active,seat.values=nil,nil end
+        else apply(now) end
+    end
+    function seat.report()
+        local v,b=seat.values,seat.live
+        return ("seat framing=%s edits=%d releases=%d misses=%d desired=%s live=%s"):format(
+            seat.status,seat.edits,seat.stops,seat.misses,v and ("%.1f/%d/%d"):format(v.distance,v.height,v.side) or "-",
+            b and ("%.1f/%.1f/%.1f"):format(b.length,b.z,b.y) or "-")..(seat.lastError and " detail="..seat.lastError or "")
+            ..("\nseat memory=%s writes=%d standing restores=%d smooth returns=%d"):format(
+                storage,seat.writes,seat.restores,api.smoothReturns or 0)
+    end
+    return seat
+end
+
+end
+api.seat=makeSeat()(api)
 local tools=makeTools()(api,makeHome()(api))
 local observer, finish=makeObserver()(api,tools)
+seatGate=api.seatGate
 local update,stop=Nav.OnCoreTick,Nav.OnUnInitialize
 function Nav:OnCoreTick(dt)
     update(self,dt)
 
     local cursor = holdingCursor and field(player, "bShowMouseCursor") == true
     local blocked = opening or (not cursor and (holdingCursor or field(player, "bShowMouseCursor")))
+    api.photoActive=activeFlag
+    api.allowHold=not failed and not detached and not (opening and opening.lens) and stage~=photoStage and stage~=observeStage
+    api.seatSolid=seatSolid==true and not failed
+    api.seatBackground=stage=="paused" and not opening and not detached and not failed
     observer(dt,blocked and "UI" or stage,profile,player,pawn,camera,cursor)
 end
 function Nav:OnUnInitialize(...)
