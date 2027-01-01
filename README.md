@@ -1,5 +1,7 @@
 # Camera+ v6.19.0 for Silver Palace
 
+**Community development is welcome.** [Start contributing](CONTRIBUTING.md) or [run the Survey 53 lab offline](lab/README.md). Survey 53 is experimental. The stable download below remains v6.19.0.
+
 Choose your camera height, frame your character on either side and keep separate indoor and outdoor zoom distances. Press **Home** during exploration to get started.
 
 For Aurora on Windows. Includes Censor Remover v0.3.4 and unlocked camera angles. No UE4SS or external scripts required.
