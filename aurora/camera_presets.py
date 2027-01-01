@@ -101,7 +101,12 @@ class Asset:
         for n in lengths:
             self.names.append(data[p:p+n].decode('ascii'))
             p += n
-        self.label = self.names[-2]
+        # A rebuilt mount includes the appended exploration enum. Accept
+        # both formats so the lab can validate the public release again.
+        extra = self.names[-1] == 'EModifyCameraStateAvailableEPID::VELOCITY_EXPLORE'
+        self.label = self.names[-3 if extra else -2]
+        if extra:
+            check(self.label.endswith(('VehicleHorse','VehicleRaceHorse')), 'Unexpected appended name')
         check(self.label.startswith('DA_EntryPointConfig_'), 'Unknown asset')
         self.start = start+u(data, start+4)
         check(p <= self.start < self.end, 'Package header')
